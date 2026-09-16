@@ -262,9 +262,10 @@ namespace shell {
                 ibas.criterias.resultCount(criteria);
                 // 根据目标类型，修正排序条件
                 ibas.criterias.sorts(criteria, this.listener.queryTarget);
-                // 没有查询条件且有查询内容，尝试从注册信息添加
-                if ((criteria.conditions.length === 0
-                    || criteria.conditions.firstOrDefault(c => c.operation === ibas.emConditionOperation.CONTAIN) == null)
+                // 没有可接收查询内容的条件时，尝试从注册信息添加
+                if (criteria.conditions.firstOrDefault(c => c.operation !== ibas.emConditionOperation.IS_NULL
+                    && c.operation !== ibas.emConditionOperation.NOT_NULL
+                    && ibas.strings.isEmpty(c.comparedAlias) && ibas.strings.isEmpty(c.value)) === null
                     && !ibas.objects.isNull(this.listener.queryTarget) && !ibas.strings.isEmpty(this.view.searchContent)) {
                     let boName: string = this.targetName();
                     if (!ibas.objects.isNull(boName)) {
