@@ -405,71 +405,14 @@ namespace sap {
                         }
                     }
                 }
-                // 拖动排序，步长为0，不支持拖动
-                if (this.getSortIntervalStep instanceof Function && this.getSortIntervalStep() > 0
-                    && !(this.getDragDropConfig()?.length > 0)) {
-                    // 可拖拽排序（仅当排序列显示时）
-                    let dragable: boolean = false;
-                    let sortProperty: string = this.getSortProperty();
-                    if (!ibas.strings.isEmpty(sortProperty)) {
-                        for (let property of ptyColumnMap.keys()) {
-                            if (ibas.strings.equalsIgnoreCase(sortProperty, property.name)) {
-                                dragable = true;
-                                break;
-                            }
-                        }
-                    }
-                    if (dragable === true) {
-                        this.addDragDropConfig(new sap.ui.core.dnd.DragDropInfo("", {
-                            sourceAggregation: "items",
-                            targetAggregation: "items",
-                            dropPosition: sap.ui.core.dnd.DropPosition.Between,
-                            dropLayout: sap.ui.core.dnd.DropLayout.Vertical,
-                            drop(event: sap.ui.base.Event): void {
-                                let dragged: any = event.getParameter("draggedControl");
-                                let dropped: any = event.getParameter("droppedControl");
-                                let dropPosition: string = event.getParameter("dropPosition");
-                                let table: any = (<any>event.getSource())?.getDropTarget();
-                                if (table instanceof DataTable) {
-                                    let index: number = 1;
-                                    let step: number = table.getSortIntervalStep();
-                                    if (step <= 0) {
-                                        step = 1;
-                                    }
-                                    for (let row of table.getItems()) {
-                                        if (ibas.objects.isNull(row.getBindingContext())) {
-                                            continue;
-                                        }
-                                        if (dragged === row) {
-                                            continue;
-                                        } else if (dropped === row) {
-                                            if (dropPosition === "Before") {
-                                                dragged.getBindingContext().getObject()[sortProperty] = index * step;
-                                                index++;
-                                                dropped.getBindingContext().getObject()[sortProperty] = index * step;
-                                                index++;
-                                            } else if (dropPosition === "After") {
-                                                dropped.getBindingContext().getObject()[sortProperty] = index * step;
-                                                index++;
-                                                dragged.getBindingContext().getObject()[sortProperty] = index * step;
-                                                index++;
-                                            }
-                                        } else {
-                                            row.getBindingContext().getObject()[sortProperty] = index * step;
-                                            index++;
-                                        }
-                                    }
-                                    if (index > 1) {
-                                        // table.getModel().refresh(true);
-                                        // 刷新不好使，需要重新绑定
-                                        let model: any = table.getModel();
-                                        table.setModel(undefined);
-                                        table.setModel(model);
-                                    }
-                                }
-                            },
-                        }));
-                    }
+                if (this.getSortIntervalStep() > 0 && this.getSortProperty() && this.getDragDropConfig().length === 0) {
+                    sap.extension.table.enableRowReordering(this, "items", () => {
+                        const cells: sap.ui.core.Control[] = this.getBindingInfo("items")?.template?.getCells?.() ?? [];
+                        return this.getColumns().some(
+                            (column, index) =>
+                                column.getVisible() && cells[index] && ibas.strings.equalsIgnoreCase(managedobjects.bindingPath(cells[index]), this.getSortProperty())
+                        );
+                    });
                 }
                 // 触发事件
                 this.fireUpdatePropertyColumns({ boInfo: boInfo });
