@@ -8,12 +8,325 @@
 namespace sap {
     export namespace extension {
         export namespace table {
-            /** 改变表格选择风格 */
-            function changeSelectionStyle(this: Table): void {
-                if (this instanceof sap.ui.table.Table) {
-                    this.setSelectedIndex(this.getSelectedIndex());
+            const ROW_SELECTION: unique symbol = Symbol("rowSelection");
+            type RowSelection = { binding: sap.ui.model.Binding; rows: { index: number; path: string; data: any }[] };
+            type SelectionTable = (Table | TreeTable) & { _autoSelectionPlugin?: sap.ui.table.plugins.MultiSelectionPlugin };
+
+            function captureRowSelection(table: SelectionTable): RowSelection | undefined {
+                const binding = table.getBinding("rows");
+                if (!(binding?.getModel() instanceof sap.ui.model.json.JSONModel)) {
+                    return undefined;
+                }
+                const rows = table.getSelectedIndices().map((index: number) => {
+                    const context = table.getContextByIndex(index);
+                    return { index, path: context?.getPath(), data: context?.getObject() };
+                });
+                return { binding, rows };
+            }
+
+            function matchesSelectedRow(table: SelectionTable, row: RowSelection["rows"][number]): boolean {
+                const context = table.getContextByIndex(row.index);
+                return !!context && context.getPath() === row.path && context.getObject() === row.data;
+            }
+
+            function canSelectByCell(table: Table | TreeTable, ctrlKey: boolean): boolean {
+                const chooseType = table.getChooseType();
+                const behavior = table.getSelectionBehavior();
+                return (
+                    (chooseType === ibas.emChooseType.MULTIPLE || (ctrlKey && chooseType === ibas.emChooseType.SINGLE)) &&
+                    (behavior === sap.ui.table.SelectionBehavior.Row || (ctrlKey && behavior === sap.ui.table.SelectionBehavior.RowOnly))
+                );
+            }
+
+            function selectRowByCell(this: Table | TreeTable, event: sap.ui.base.Event): void {
+                const index: number = event.getParameter("rowIndex");
+                const ctrlKey = event.getParameter("ctrlKey") === true;
+                if (!canSelectByCell(this, ctrlKey) || !(index >= 0 && index < (<any>this)._getTotalRowCount())) {
+                    return;
+                }
+                if (this.isIndexSelected(index)) {
+                    this.removeSelectionInterval(index, index);
+                } else if (ctrlKey && this.getChooseType() === ibas.emChooseType.MULTIPLE) {
+                    this.addSelectionInterval(index, index);
+                } else {
+                    this.setSelectionInterval(index, index);
+                }
+                event.preventDefault();
+            }
+
+            function fireCellEvent(this: Table | TreeTable, fire: Function, event: any, contextMenu?: Function): boolean {
+                if (fire === this["fireCellClick"] && (event.ctrlKey || event.originalEvent?.ctrlKey)) {
+                    const fireClick = fire;
+                    fire = (parameters: object) => fireClick.call(this, { ...parameters, ctrlKey: true });
+                }
+                return (<any>sap.ui.table.Table.prototype)._findAndfireCellEvent.call(this, fire, event, contextMenu);
+            }
+
+            function handleCtrlPrimaryClick(this: Table | TreeTable, event: MouseEvent): void {
+                // macOS 会把 Ctrl + 左键作为 contextmenu 事件发送。
+                if (!event.ctrlKey || event.button !== 0 || !canSelectByCell(this, event.ctrlKey)) {
+                    return;
+                }
+                const target = event.target;
+                if (!(target instanceof Element)) {
+                    return;
+                }
+                const cell = target.closest(".sapUiTableDataCell");
+                if (!cell || cell.closest(".sapUiTable") !== event.currentTarget || target.closest(".sapUiTableGroupIcon, .sapUiTableTreeIcon")) {
+                    return;
+                }
+                const interactive = (<any>sap.ui.table).utils.TableUtils.getInteractiveElements(cell);
+                if (interactive?.toArray().some((element: Element) => element.contains(target))) {
+                    return;
+                }
+                // Safari 会继续发送点击事件，由它处理选中。
+                if (sap.ui.Device.browser.safari || fireCellEvent.call(this, this["fireCellClick"], event)) {
+                    event.preventDefault();
+                    event.stopPropagation();
                 }
             }
+
+            function attachCellSelection(table: Table | TreeTable): void {
+                table.attachCellClick(undefined, selectRowByCell);
+                table.attachBrowserEvent("contextmenu", handleCtrlPrimaryClick);
+            }
+
+            function attachNextDataSet(table: Table | TreeTable): void {
+                table.attachEvent("_rowsUpdated", undefined, (event: sap.ui.base.Event) => {
+                    if (!table["hasListeners"]("nextDataSet") || table.getBusy() || event.getParameter("reason") !== "VerticalScroll") {
+                        return;
+                    }
+                    const lastFirstRow: number = (<any>table)._getMaxFirstVisibleRowIndex();
+                    if (lastFirstRow <= 0 || table.getFirstVisibleRow() !== lastFirstRow) {
+                        return;
+                    }
+                    const binding = table.getBinding("rows");
+                    const model = binding?.getModel();
+                    if (!(model instanceof sap.ui.model.json.JSONModel)) {
+                        return;
+                    }
+                    // 用查询返回的最后一个根节点作游标，避免筛选和展开改变分页位置。
+                    const data = model.getProperty(binding.getPath(), binding.getContext());
+                    const rows = Array.isArray(data) ? data : data?.rows;
+                    if (rows?.length > 0) {
+                        table.setBusy(true);
+                        table["fireNextDataSet"]({ data: rows[rows.length - 1] });
+                    }
+                });
+            }
+
+            function exportCellValue(cell: sap.ui.core.Control, column: ibas.DataTableColumn, includeImages: boolean): string {
+                if (cell instanceof sap.m.InputBase) {
+                    return cell.getValue();
+                }
+                if (cell instanceof sap.m.Text) {
+                    return cell.getText(true);
+                }
+                if (cell instanceof sap.m.Link) {
+                    return cell.getText();
+                }
+                if (includeImages && (cell instanceof sap.m.Avatar || cell instanceof sap.m.Image || cell instanceof sap.ui.core.Icon)) {
+                    column.dataType = "Image";
+                    return cell.getSrc();
+                }
+                if (cell instanceof sap.m.Select) {
+                    return cell.getSelectedItem()?.getText() ?? "";
+                }
+                if (cell instanceof sap.m.ObjectAttribute || cell instanceof sap.m.ObjectIdentifier || cell instanceof sap.m.ObjectStatus) {
+                    return [cell.getTitle(), cell.getText()].join("\t");
+                }
+                if (cell instanceof sap.m.ObjectNumber) {
+                    return [cell.getNumber(), cell.getUnit()].join(" ");
+                }
+                if (cell instanceof sap.m.FlexBox) {
+                    for (const item of cell.getItems()) {
+                        const value = (item as sap.m.Text).getText?.();
+                        if (!ibas.strings.isEmpty(value)) {
+                            return value;
+                        }
+                    }
+                }
+                return "";
+            }
+
+            function exportTable(table: Table | TreeTable, onlySelected: boolean): ibas.DataTable {
+                const data = new ibas.DataTable();
+                const tree = table instanceof TreeTable;
+                const groupColumn = table.getGroupBy();
+                const columns = table.getColumns().filter((column) => column.getVisible() && column.getId() !== groupColumn);
+                if (tree) {
+                    const level = new ibas.DataTableColumn();
+                    level.name = "$LEVEL";
+                    level.description = ibas.i18n.prop("openui5_level");
+                    data.columns.add(level);
+                }
+                const exportColumns = columns.map((column) => {
+                    const result = new ibas.DataTableColumn();
+                    const label = column.getLabel();
+                    result.description = label instanceof sap.m.Label ? label.getText() : typeof label === "string" ? label : undefined;
+                    result.name = ibas.strings.isEmpty(result.description) ? "." + column.getId() : column.getId();
+                    data.columns.add(result);
+                    return result;
+                });
+                const binding = table.getBinding("rows");
+                if (!binding) {
+                    return data;
+                }
+
+                let contexts: sap.ui.model.Context[];
+                if (!tree && !groupColumn && binding instanceof sap.ui.model.json.JSONListBinding) {
+                    const available: sap.ui.model.Context[] = binding.getAllCurrentContexts();
+                    contexts = onlySelected ? table.getSelectedIndices().map((index) => available[index]) : available;
+                } else {
+                    // 树表通过自身的上下文代理返回层级，和渲染行使用同一来源。
+                    const getContexts = (start: number, length: number): sap.ui.model.Context[] => table["_getContexts"](start, length, 0, true);
+                    const count: number = table["_getTotalRowCount"]();
+                    contexts = onlySelected ? table.getSelectedIndices().map((index) => getContexts(index, 1)[0]) : count > 0 ? getContexts(0, count) : [];
+                }
+                if (contexts.length === 0) {
+                    return data;
+                }
+
+                // 在独立的控件上求值，复用列的类型和格式化器，无需调整表格可视行。
+                const holder = new sap.m.VBox();
+                const modelName: string = table["getBindingInfo"]("rows").model;
+                table.addDependent(holder);
+                try {
+                    const cells = columns.map((column) => {
+                        const template = column.getTemplate();
+                        if (template instanceof sap.ui.core.Control) {
+                            const cell = template.clone();
+                            holder.addItem(cell);
+                            return cell;
+                        }
+                        return undefined;
+                    });
+                    for (const context of contexts) {
+                        if (!context) {
+                            continue;
+                        }
+                        holder.setBindingContext(context, modelName);
+                        const row = new ibas.DataTableRow();
+                        if (tree) {
+                            row.cells.add(context["_mProxyInfo"]?.level ?? 1);
+                        }
+                        cells.forEach((cell, index) => row.cells.add(exportCellValue(cell, exportColumns[index], !tree)));
+                        data.rows.add(row);
+                    }
+                } finally {
+                    table.removeDependent(holder);
+                    holder.destroy();
+                }
+                return data;
+            }
+
+            export function enableRowReordering(table: DataTable | sap.extension.m.DataTable, aggregation: "rows" | "items", hasSortColumn: () => boolean): void {
+                type DragSource = { binding: sap.ui.model.ListBinding; context: sap.ui.model.Context; row: object };
+                type DragSession = {
+                    setComplexData(key: string, source: DragSource): void;
+                    getComplexData(key: string): DragSource | undefined;
+                };
+                const sourceKey = "ibas.rowReorder:" + table.getId();
+
+                function getRowContext(control: sap.ui.core.Element): sap.ui.model.Context | undefined {
+                    if (control?.getParent() === table) {
+                        return control.getBindingContext(table["getBindingInfo"](aggregation)?.model);
+                    }
+                    return undefined;
+                }
+
+                function getBinding(): sap.ui.model.json.JSONListBinding | undefined {
+                    const binding = table.getBinding(aggregation);
+                    const property = table.getSortProperty();
+                    if (
+                        !(binding instanceof sap.ui.model.json.JSONListBinding) ||
+                        !property ||
+                        table.getSortIntervalStep() <= 0 ||
+                        table.getBusy() ||
+                        binding.isSuspended() ||
+                        table["hasListeners"]("nextDataSet") ||
+                        (table instanceof DataTable && !!table.getGroupBy()) ||
+                        !hasSortColumn()
+                    ) {
+                        return undefined;
+                    }
+                    const sorters: sap.ui.model.Sorter[] = binding["aSorters"];
+                    const sorter = sorters?.[0];
+                    const rows = binding.getModel().getProperty(binding.getPath(), binding.getContext());
+                    if (
+                        sorters?.length !== 1 ||
+                        sorter.getPath() !== property ||
+                        sorter.isDescending() ||
+                        sorter.getGroupFunction() ||
+                        binding.getFilters(sap.ui.model.FilterType.Control).length > 0 ||
+                        binding.getFilters(sap.ui.model.FilterType.Application).length > 0 ||
+                        !Array.isArray(rows) ||
+                        rows.length !== binding.getLength()
+                    ) {
+                        return undefined;
+                    }
+                    return binding;
+                }
+
+                table.addDragDropConfig(
+                    new sap.ui.core.dnd.DragDropInfo("", {
+                        sourceAggregation: aggregation,
+                        targetAggregation: aggregation,
+                        dropPosition: sap.ui.core.dnd.DropPosition.Between,
+                        dropLayout: sap.ui.core.dnd.DropLayout.Vertical,
+                        dragStart(event: sap.ui.base.Event): void {
+                            const binding = getBinding();
+                            const session = event.getParameter("dragSession") as DragSession;
+                            const context = getRowContext(event.getParameter("target"));
+                            const row = context?.getObject();
+                            if (!binding || !session || !row || context.getModel() !== binding.getModel()) {
+                                event.preventDefault();
+                                return;
+                            }
+                            // 滚动时同一个行控件会绑定到其他记录，拖放会话保存起始记录。
+                            session.setComplexData(sourceKey, { binding, context, row });
+                        },
+                        drop(event: sap.ui.base.Event): void {
+                            const binding = getBinding();
+                            const position = event.getParameter("dropPosition");
+                            const session = event.getParameter("dragSession") as DragSession;
+                            const source = session?.getComplexData(sourceKey);
+                            const target = getRowContext(event.getParameter("droppedControl"));
+                            if (
+                                !binding ||
+                                (position !== "Before" && position !== "After") ||
+                                source?.binding !== binding ||
+                                source.context.getObject() !== source.row ||
+                                target?.getModel() !== binding.getModel()
+                            ) {
+                                return;
+                            }
+                            const contexts: sap.ui.model.Context[] = binding.getAllCurrentContexts();
+                            const from = contexts.findIndex((context) => context?.getPath() === source.context.getPath());
+                            const to = contexts.findIndex((context) => context?.getPath() === target.getPath());
+                            const insertAt = to + (position === "After" ? 1 : 0) - (from < to ? 1 : 0);
+                            if (from < 0 || to < 0 || from === to || from === insertAt || contexts.length !== binding.getLength()) {
+                                return;
+                            }
+                            contexts.splice(insertAt, 0, contexts.splice(from, 1)[0]);
+                            const rows = contexts.map((context) => context?.getObject());
+                            if (rows.some((row) => !row || typeof row !== "object") || new Set(rows).size !== rows.length) {
+                                return;
+                            }
+                            const property = table.getSortProperty();
+                            const step = table.getSortIntervalStep();
+                            rows.forEach((row, index) => {
+                                const value = (index + 1) * step;
+                                if (row[property] !== value) {
+                                    row[property] = value;
+                                }
+                            });
+                            binding.getModel().refresh(true);
+                        }
+                    })
+                );
+            }
+
             /**
              * 获取可视行数
              * @param defalutCount 默认值（未配置返回）
@@ -24,14 +337,197 @@ namespace sap {
                 }
                 return ibas.config.get(openui5.utils.CONFIG_ITEM_ITEM_TABLE_VISIBLE_ROW_COUNT, count);
             }
-            // 表格的选择插件
-            const ID_TABLE_PLUGIN_CHOOSE: string = (function (): string {
-                let version: any = sap.ui.getCore().getConfiguration().getVersion();
-                if (version && version.getMajor() >= 1 && version.getMinor() >= 67) {
-                    return "{0}_plg_chs";
+            function findSelectionPlugin(table: Table | TreeTable): sap.ui.core.Element {
+                return sap.ui.table.plugins?.SelectionPlugin?.findOn?.(table) ?? table.getPlugins?.()[0];
+            }
+
+            function findMultiSelectionPlugin(table: Table | TreeTable): sap.ui.table.plugins.MultiSelectionPlugin {
+                const plugin = findSelectionPlugin(table);
+                const MultiSelectionPlugin = sap.ui.table.plugins?.MultiSelectionPlugin;
+                return MultiSelectionPlugin && plugin instanceof MultiSelectionPlugin ? plugin : undefined;
+            }
+
+            function keepOneSelected(this: Table | TreeTable): void {
+                if (this.getChooseType() !== ibas.emChooseType.SINGLE) {
+                    return;
                 }
-                return undefined;
-            })();
+                const indices: number[] = this.getSelectedIndices();
+                if (indices.length > 1) {
+                    const lead = this.getSelectedIndex();
+                    this.setSelectedIndex(indices.indexOf(lead) >= 0 ? lead : indices[indices.length - 1]);
+                }
+            }
+
+            function keepOnePluginSelected(event: sap.ui.base.Event): void {
+                const table = (<sap.ui.table.plugins.MultiSelectionPlugin>event.getSource()).getParent() as Table | TreeTable;
+                if (table?.getChooseType) {
+                    keepOneSelected.call(table);
+                }
+            }
+
+            function bindSingleSelection(table: Table | TreeTable): void {
+                table.detachRowSelectionChange(keepOneSelected);
+                const plugin = findMultiSelectionPlugin(table);
+                plugin?.detachSelectionChange(keepOnePluginSelected);
+                if (table.getChooseType() === ibas.emChooseType.SINGLE) {
+                    if (plugin) {
+                        plugin.attachSelectionChange(undefined, keepOnePluginSelected);
+                    } else {
+                        table.attachRowSelectionChange(undefined, keepOneSelected);
+                    }
+                    keepOneSelected.call(table);
+                }
+            }
+
+            function setChooseType(this: Table | TreeTable, value: ibas.emChooseType): Table | TreeTable {
+                if (this.getChooseType() === value) {
+                    return this;
+                }
+                this["setProperty"]("chooseType", value);
+                this.setEnableSelectAll(value === ibas.emChooseType.MULTIPLE);
+                if (value === ibas.emChooseType.SINGLE || value === ibas.emChooseType.MULTIPLE) {
+                    // 单选沿用复选框外观，实际选择只保留一行。
+                    this.setSelectionMode(sap.ui.table.SelectionMode.MultiToggle);
+                } else {
+                    this.setSelectionMode(sap.ui.table.SelectionMode.None);
+                }
+                bindSingleSelection(this);
+                return this;
+            }
+
+            function applyTableSettings(this: Table | TreeTable, settings: any, scope?: any): Table | TreeTable {
+                if (settings && Object.prototype.hasOwnProperty.call(settings, "enableSelectAll")) {
+                    // 先挂载调用方提供的插件，再根据 enableSelectAll 决定是否自动创建。
+                    const { enableSelectAll, ...otherSettings } = settings;
+                    settings = { ...otherSettings, enableSelectAll };
+                }
+                sap.ui.table.Table.prototype.applySettings.call(this, settings, scope);
+                bindSingleSelection(this);
+                return this;
+            }
+
+            function setEnableSelectAll(this: SelectionTable, value?: boolean): Table | TreeTable {
+                const MultiSelectionPlugin = sap.ui.table.plugins?.MultiSelectionPlugin;
+                const plugin = findSelectionPlugin(this);
+                const ownedPlugin = this._autoSelectionPlugin;
+                const needsPlugin = value === false && this.getChooseType() === ibas.emChooseType.MULTIPLE && !!MultiSelectionPlugin;
+                if ((needsPlugin && !plugin) || (!needsPlugin && plugin && plugin === ownedPlugin)) {
+                    const selection = captureRowSelection(this);
+                    const mode = this.getSelectionMode();
+                    this.clearSelection();
+                    if (needsPlugin) {
+                        const created = new MultiSelectionPlugin(undefined, {
+                            selectionMode: mode,
+                            showHeaderSelector: true,
+                            selectionChange: (event: sap.ui.base.Event): void => {
+                                this["fireRowSelectionChange"]({ rowIndices: event.getParameter("rowIndices") ?? event.getParameter("indices") });
+                            }
+                        });
+                        this._autoSelectionPlugin = created;
+                        if (MultiSelectionPlugin.findOn) {
+                            this.addDependent(created);
+                        } else {
+                            this.addPlugin(created);
+                        }
+                    } else {
+                        delete this._autoSelectionPlugin;
+                        ownedPlugin.destroy();
+                        this.setSelectionMode(mode);
+                    }
+                    if (selection && this.getBinding("rows") === selection.binding) {
+                        for (const row of selection.rows) {
+                            if (matchesSelectedRow(this, row)) {
+                                this.addSelectionInterval(row.index, row.index);
+                            }
+                        }
+                    }
+                }
+                return sap.ui.table.Table.prototype.setEnableSelectAll.call(this, value);
+            }
+
+            function finishPluginSelection(table: SelectionTable, plugin: sap.ui.table.plugins.MultiSelectionPlugin, selection: Promise<any>): Promise<any> {
+                return Promise.resolve(selection).catch((error) => {
+                    // 插件已切换或销毁时，该操作已取消。现用插件的异常仍交给调用方。
+                    if (!plugin.isDestroyed() && findMultiSelectionPlugin(table) === plugin) {
+                        throw error;
+                    }
+                });
+            }
+
+            const selectionMethods = {
+                setSelectionMode(this: Table | TreeTable, mode: sap.ui.table.SelectionMode): Table | TreeTable {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (plugin) {
+                        plugin.setSelectionMode(mode);
+                        return this;
+                    }
+                    return sap.ui.table.Table.prototype.setSelectionMode.call(this, mode);
+                },
+                getSelectedIndex(this: Table | TreeTable): number {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (plugin) {
+                        return plugin["getSelectedIndex"]();
+                    }
+                    const getter = sap.ui.table.Table.prototype["getSelectedIndex"];
+                    return getter ? getter.call(this) : (this.getSelectedIndices()[0] ?? -1);
+                },
+                setSelectedIndex(this: Table | TreeTable, index: number, payload?: any): Table | TreeTable | Promise<any> {
+                    const plugin = findMultiSelectionPlugin(this);
+                    return plugin ? finishPluginSelection(this, plugin, plugin.setSelectedIndex(index, payload)) : sap.ui.table.Table.prototype.setSelectedIndex.call(this, index);
+                },
+                clearSelection(this: Table | TreeTable, payload?: any): Table | TreeTable {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (plugin) {
+                        plugin.clearSelection(payload);
+                        return this;
+                    }
+                    return sap.ui.table.Table.prototype.clearSelection.call(this);
+                },
+                selectAll(this: Table | TreeTable, payload?: any): Table | TreeTable | Promise<any> {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (!plugin) {
+                        return sap.ui.table.Table.prototype.selectAll.call(this);
+                    }
+                    const rowCount: number = plugin["getSelectableCount"]?.() ?? (<any>this)._getTotalRowCount();
+                    if (rowCount === 0 || plugin.getSelectionMode() !== sap.ui.table.SelectionMode.MultiToggle) {
+                        return Promise.resolve();
+                    }
+                    const selection = plugin.getLimit() > 0 ? plugin.addSelectionInterval(0, rowCount - 1, payload) : plugin.selectAll(payload);
+                    return finishPluginSelection(this, plugin, selection);
+                },
+                getSelectedIndices(this: Table | TreeTable): number[] {
+                    const plugin = findMultiSelectionPlugin(this);
+                    return plugin ? plugin.getSelectedIndices() : sap.ui.table.Table.prototype.getSelectedIndices.call(this);
+                },
+                addSelectionInterval(this: Table | TreeTable, from: number, to: number, payload?: any): Table | TreeTable | Promise<any> {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (!plugin) {
+                        return sap.ui.table.Table.prototype.addSelectionInterval.call(this, from, to);
+                    }
+                    const selection = this.getChooseType() === ibas.emChooseType.SINGLE ? plugin.setSelectedIndex(to, payload) : plugin.addSelectionInterval(from, to, payload);
+                    return finishPluginSelection(this, plugin, selection);
+                },
+                setSelectionInterval(this: Table | TreeTable, from: number, to: number, payload?: any): Table | TreeTable | Promise<any> {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (!plugin) {
+                        return sap.ui.table.Table.prototype.setSelectionInterval.call(this, from, to);
+                    }
+                    const selection = this.getChooseType() === ibas.emChooseType.SINGLE ? plugin.setSelectedIndex(to, payload) : plugin.setSelectionInterval(from, to, payload);
+                    return finishPluginSelection(this, plugin, selection);
+                },
+                removeSelectionInterval(this: Table | TreeTable, from: number, to: number, payload?: any): Table | TreeTable {
+                    const plugin = findMultiSelectionPlugin(this);
+                    if (plugin) {
+                        plugin.removeSelectionInterval(from, to, payload);
+                        return this;
+                    }
+                    return sap.ui.table.Table.prototype.removeSelectionInterval.call(this, from, to);
+                },
+                isIndexSelected(this: Table | TreeTable, index: number): boolean {
+                    const plugin = findMultiSelectionPlugin(this);
+                    return plugin ? plugin.isIndexSelected(index) : sap.ui.table.Table.prototype.isIndexSelected.call(this, index);
+                }
+            };
             /**
              * 表格
              */
@@ -67,68 +563,9 @@ namespace sap {
                 getChooseType(this: Table): ibas.emChooseType {
                     return this.getProperty("chooseType");
                 },
-                /**
-                 * 设置选择类型
-                 * @param value 选择类型
-                 */
-                setChooseType(this: Table, value: ibas.emChooseType): Table {
-                    this.detachRowSelectionChange(changeSelectionStyle);
-                    this.setProperty("chooseType", value);
-                    if (value === ibas.emChooseType.SINGLE) {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.MultiToggle);
-                        this.setEnableSelectAll(false);
-                        this.attachRowSelectionChange(undefined, changeSelectionStyle);
-                    } else if (value === ibas.emChooseType.MULTIPLE) {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.MultiToggle);
-                        this.setEnableSelectAll(true);
-                    } else {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.None);
-                        this.setEnableSelectAll(false);
-                    }
-                    return this;
-                },
-                /**
-                 * 重写设置是否全选
-                 */
-                setEnableSelectAll(this: Table, value: boolean): Table {
-                    if (!ibas.strings.isEmpty(ID_TABLE_PLUGIN_CHOOSE)) {
-                        this.removePlugin(ibas.strings.format(ID_TABLE_PLUGIN_CHOOSE, this.getId()));
-                        if (this.getChooseType() === ibas.emChooseType.MULTIPLE) {
-                            if (value === false) {
-                                this.addPlugin(
-                                    new sap.ui.table.plugins.MultiSelectionPlugin(ibas.strings.format(ID_TABLE_PLUGIN_CHOOSE, this.getId()), {
-                                        showHeaderSelector: true,
-                                        selectionChange(event: sap.ui.base.Event): void {
-                                            let table: any = event.getSource();
-                                            if (table instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                                                table = table.getParent();
-                                                if (table instanceof sap.ui.table.Table) {
-                                                    (<any>table).fireRowSelectionChange({ rowIndices: event.getParameter("indices") });
-                                                }
-                                            }
-                                        }
-                                    })
-                                );
-                                return this.setProperty("enableSelectAll", value);
-                            }
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.setEnableSelectAll.apply(this, arguments);
-                },
-                /**
-                 * 选中索引（兼容方法），-1 表示未选中
-                 * @returns number
-                 */
-                getSelectedIndex(this: Table): number {
-                    if ((<any>sap.ui.table.Table).prototype.getSelectedIndex) {
-                        return (<any>sap.ui.table.Table).prototype.getSelectedIndex.apply(this, arguments);
-                    }
-                    let selecteds: number[] = this.getSelectedIndices();
-                    if (selecteds && selecteds.length > 0) {
-                        return selecteds[0];
-                    }
-                    return -1;
-                },
+                applySettings: applyTableSettings,
+                setChooseType,
+                setEnableSelectAll,
                 /**
                  * 获取选择的数据
                  */
@@ -168,152 +605,16 @@ namespace sap {
                  * 导出内容
                  */
                 toDataTable(this: Table, onlySelected?: boolean): ibas.DataTable {
-                    let groupColumn: string = this.getGroupBy();
-                    let dataTable: ibas.DataTable = new ibas.DataTable();
-                    for (let column of this.getColumns()) {
-                        // 组跳过
-                        if (groupColumn === column.getId()) {
-                            continue;
-                        }
-                        // 隐藏的跳过
-                        if (false === column.getVisible()) {
-                            continue;
-                        }
-                        let dtColumn: ibas.DataTableColumn = new ibas.DataTableColumn();
-                        dtColumn.name = column.getId();
-                        if (column.getLabel() instanceof sap.m.Label) {
-                            dtColumn.description = (<sap.m.Label>column.getLabel()).getText();
-                        } else if (typeof column.getLabel() === "string") {
-                            dtColumn.description = String(column.getLabel());
-                        }
-                        if (column.getVisible() !== true || ibas.strings.isEmpty(dtColumn.description)) {
-                            dtColumn.name = "." + dtColumn.name;
-                        }
-                        dataTable.columns.add(dtColumn);
-                    }
-                    for (let row of this.getRows()) {
-                        if (onlySelected === true && this.isIndexSelected(this.indexOfRow(row)) === false) {
-                            continue;
-                        }
-                        let dtRow: ibas.DataTableRow = new ibas.DataTableRow();
-                        for (let i: number = 0; i < dataTable.columns.length; i++) {
-                            let cell: any = row.getCells()[i];
-                            if (cell instanceof sap.m.InputBase) {
-                                dtRow.cells[i] = cell.getValue();
-                            } else if (cell instanceof sap.m.Text) {
-                                dtRow.cells[i] = cell.getText(true);
-                            } else if (cell instanceof sap.m.Link) {
-                                dtRow.cells[i] = cell.getText();
-                            } else if (cell instanceof sap.m.Avatar || cell instanceof sap.m.Image) {
-                                dtRow.cells[i] = cell.getSrc();
-                                if (ibas.strings.isEmpty(dataTable.columns[i].dataType)) {
-                                    dataTable.columns[i].dataType = "Image";
-                                }
-                            } else if (cell instanceof sap.ui.core.Icon) {
-                                dtRow.cells[i] = cell.getSrc();
-                                if (ibas.strings.isEmpty(dataTable.columns[i].dataType)) {
-                                    dataTable.columns[i].dataType = "Image";
-                                }
-                            } else if (cell instanceof sap.m.Select) {
-                                dtRow.cells[i] = cell.getSelectedItem()?.getText();
-                                if (ibas.objects.isNull(dtRow.cells[i])) {
-                                    dtRow.cells[i] = "";
-                                }
-                            } else if (cell instanceof sap.m.ObjectAttribute || cell instanceof sap.m.ObjectIdentifier || cell instanceof sap.m.ObjectStatus) {
-                                let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                builder.map(undefined, "");
-                                builder.map(null, "");
-                                builder.append(cell.getTitle());
-                                builder.append("\t");
-                                builder.append(cell.getText());
-                                dtRow.cells[i] = builder.toString();
-                            } else if (cell instanceof sap.m.ObjectNumber) {
-                                let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                builder.map(undefined, "");
-                                builder.map(null, "");
-                                builder.append(cell.getNumber());
-                                builder.append(" ");
-                                builder.append(cell.getUnit());
-                                dtRow.cells[i] = builder.toString();
-                            } else if (cell instanceof sap.m.FlexBox) {
-                                for (let item of cell.getItems()) {
-                                    dtRow.cells[i] = (<any>item).getText();
-                                    if (!ibas.strings.isEmpty(dtRow.cells[i])) {
-                                        break;
-                                    }
-                                }
-                                if (ibas.objects.isNull(dtRow.cells[i])) {
-                                    dtRow.cells[i] = "";
-                                }
-                            } else {
-                                dtRow.cells[i] = "";
-                            }
-                        }
-                        dataTable.rows.add(dtRow);
-                    }
-                    return dataTable;
+                    return exportTable(this, onlySelected);
                 },
                 init(this: Table): void {
                     // 基类初始化
                     (<any>sap.ui.table.Table.prototype).init.apply(this, arguments);
-                    // 监听行变化事件
-                    this.attachEvent("_rowsUpdated", undefined, (event: sap.ui.base.Event) => {
-                        if (!this.hasListeners("nextDataSet")) {
-                            // 没有下个数据集监听
-                            return;
-                        }
-                        if (this.getBusy()) {
-                            // 忙状态不监听
-                            return;
-                        }
-                        if (event.getParameter("reason") !== "VerticalScroll") {
-                            // 非滚动条原因，不触发
-                            return;
-                        }
-                        let model: any = this.getModel(undefined);
-                        if (!ibas.objects.isNull(model)) {
-                            let data: any = model.getData();
-                            if (!ibas.objects.isNull(data)) {
-                                let dataCount: number = data.length;
-                                if (dataCount === undefined) {
-                                    // 存在绑定的对象路径问题
-                                    dataCount = data.rows?.length;
-                                    if (dataCount !== undefined) {
-                                        // 此路径存在数据
-                                        data = data.rows;
-                                    }
-                                }
-                                let visibleRow: number = this.getVisibleRowCount();
-                                if (dataCount > 0 && dataCount > visibleRow) {
-                                    let firstRow: number = this.getFirstVisibleRow(); // 当前页的第一行
-                                    if (firstRow === dataCount - visibleRow) {
-                                        // 调用事件
-                                        this.setBusy(true);
-                                        this.fireNextDataSet({ data: data[data.length - 1] });
-                                    }
-                                }
-                            }
-                        }
+                    this.attachRowSelectionChange(undefined, () => {
+                        this[ROW_SELECTION] = this.getBinding("rows") instanceof sap.ui.model.json.JSONListBinding ? captureRowSelection(this) : undefined;
                     });
-                    // 表格多选, selectionBehavior = Row 时
-                    // 点击表格行非第一列为单选，选择框为多选
-                    this.attachEvent("cellClick", undefined, (event: sap.ui.base.Event) => {
-                        let source: any = event.getSource();
-                        if (source instanceof Table) {
-                            if (source.getChooseType() === ibas.emChooseType.MULTIPLE && source.getSelectionBehavior() === sap.ui.table.SelectionBehavior.Row) {
-                                let rowIndex: number = event.getParameter("rowIndex");
-                                if (rowIndex >= 0 && rowIndex < (<any>source)._getTotalRowCount()) {
-                                    if (this.isIndexSelected(rowIndex)) {
-                                        this.removeSelectionInterval(rowIndex, rowIndex);
-                                        event.preventDefault();
-                                    } else {
-                                        this.setSelectionInterval(rowIndex, rowIndex);
-                                        event.preventDefault();
-                                    }
-                                }
-                            }
-                        }
-                    });
+                    attachNextDataSet(this);
+                    attachCellSelection(this);
                     // 浏览器双击事件
                     this.attachBrowserEvent("dblclick", (event: any) => {
                         let index: number = event.target?.parentElement?.offsetParent?.rowIndex;
@@ -322,13 +623,22 @@ namespace sap {
                         }
                     });
                 },
-                /** 退出 */
-                exit(this: Table): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
+                updateRows(this: Table, reason: string): void {
+                    const binding = this.getBinding("rows");
+                    const selection: RowSelection = this[ROW_SELECTION];
+                    if (reason === "change" && binding instanceof sap.ui.model.json.JSONListBinding && selection?.binding === binding && selection.rows.length > 0) {
+                        const plugin = (<any>this)._getSelectionPlugin?.();
+                        const indexSelection = plugin?.oInnerSelectionPlugin ?? plugin;
+                        const count = binding.getLength();
+                        if (indexSelection?._iTotalRowCount > 0 && count > indexSelection._iTotalRowCount && selection.rows.every((row) => matchesSelectedRow(this, row))) {
+                            // 原选择仍指向同一批记录，跳过选择插件因行数增加而清选的分支。
+                            indexSelection._iTotalRowCount = count;
+                            if (plugin === indexSelection) {
+                                plugin._getHeaderSelector?.()?.setCheckBoxSelected(false);
+                            }
+                        }
                     }
-                    (<any>sap.ui.table.Table.prototype).exit.apply(this, arguments);
+                    (<any>sap.ui.table.Table.prototype).updateRows.apply(this, arguments);
                 },
                 _findAndfireCellEvent(this: Table, fnFire: Function, oEvent: any, fnContextMenu: any): boolean {
                     // 回车事件，跳过cellClick事件
@@ -344,122 +654,22 @@ namespace sap {
                         }
                         return true;
                     }
-                    return (<any>sap.ui.table.Table.prototype)._findAndfireCellEvent.apply(this, arguments);
+                    return fireCellEvent.call(this, fnFire, oEvent, fnContextMenu);
                 },
-                // 1.80以上兼容问题
-                setModel(this: Table, oModel: model.JSONModel, sName?: string): Table {
-                    let version: any = sap.ui.getCore().getConfiguration().getVersion();
-                    if (version && version.getMajor() >= 1 && version.getMinor() >= 80) {
-                        if (!ibas.objects.isNull(this.getModel(sName))) {
-                            this.clearSelection();
-                            // 清除过滤值
-                            this.getColumns().forEach((c) => {
-                                c.setFilterValue();
-                                c.setFiltered(false);
-                            });
-                        }
+                setModel(this: Table, oModel: sap.ui.model.Model | null | undefined, sName?: string): Table {
+                    const rowsBinding = this["getBindingInfo"]("rows");
+                    const current = this.getModel(sName);
+                    const next = oModel ?? (<sap.ui.base.ManagedObject>this.getParent())?.getModel(sName);
+                    if (rowsBinding && rowsBinding.model === sName && current && current !== next) {
+                        this.clearSelection();
+                        this.getColumns().forEach((column) => {
+                            column.setFilterValue();
+                            column.setFiltered(false);
+                        });
                     }
                     return sap.ui.table.Table.prototype.setModel.apply(this, arguments);
                 },
-                // 1.70以上兼容问题
-                _hasSelectionPlugin(): boolean {
-                    if ((<any>sap.ui.table.Table.prototype)._hasSelectionPlugin) {
-                        return (<any>sap.ui.table.Table.prototype)._hasSelectionPlugin.apply(this, arguments);
-                    } else if ((<any>sap.ui.table.plugins.SelectionPlugin).findOn) {
-                        return (<any>sap.ui.table.plugins.SelectionPlugin).findOn(this) ? true : false;
-                    }
-                    return undefined;
-                },
-                setSelectionMode(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectionMode.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.setSelectionMode.apply(this, arguments);
-                },
-                setSelectedIndex(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectedIndex.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.setSelectedIndex.apply(this, arguments);
-                },
-                clearSelection(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.clearSelection.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.clearSelection.apply(this, arguments);
-                },
-                selectAll(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.selectAll.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.selectAll.apply(this, arguments);
-                },
-                getSelectedIndices(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.getSelectedIndices.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.getSelectedIndices.apply(this, arguments);
-                },
-                addSelectionInterval(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.addSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.addSelectionInterval.apply(this, arguments);
-                },
-                setSelectionInterval(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.setSelectionInterval.apply(this, arguments);
-                },
-                removeSelectionInterval(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.removeSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.removeSelectionInterval.apply(this, arguments);
-                },
-                isIndexSelected(this: Table): Table {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.isIndexSelected.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.Table.prototype.isIndexSelected.apply(this, arguments);
-                }
+                ...selectionMethods
             });
             /**
              * 表格列
@@ -986,74 +1196,12 @@ namespace sap {
                         }
                     }
                 }
-                // 拖动排序，步长为0，不支持拖动
-                if (this.getSortIntervalStep instanceof Function && this.getSortIntervalStep() > 0 && !(this.getDragDropConfig()?.length > 0)) {
-                    // 可拖拽排序（仅当排序列显示时）
-                    let dragable: boolean = false;
-                    let sortProperty: string = this.getSortProperty();
-                    if (!ibas.strings.isEmpty(sortProperty)) {
-                        for (let column of this.getColumns()) {
-                            if (column instanceof DataColumn) {
-                                if (ibas.objects.isNull(column.getPropertyInfo())) {
-                                    continue;
-                                }
-                                if (ibas.strings.equalsIgnoreCase(sortProperty, column.getPropertyInfo().name)) {
-                                    dragable = true;
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    if (dragable === true) {
-                        this.addDragDropConfig(
-                            new sap.ui.core.dnd.DragDropInfo("", {
-                                sourceAggregation: "rows",
-                                targetAggregation: "rows",
-                                dropPosition: sap.ui.core.dnd.DropPosition.Between,
-                                dropLayout: sap.ui.core.dnd.DropLayout.Vertical,
-                                drop(event: sap.ui.base.Event): void {
-                                    let dragged: any = event.getParameter("draggedControl")?.getBindingContext();
-                                    let dropped: any = event.getParameter("droppedControl")?.getBindingContext();
-                                    let dropPosition: string = event.getParameter("dropPosition");
-                                    let table: any = (<any>event.getSource())?.getDropTarget();
-                                    let sortProperty: string = table.getSortProperty();
-                                    if (table instanceof DataTable) {
-                                        let index: number = 1;
-                                        let step: number = table.getSortIntervalStep();
-                                        if (step <= 0) {
-                                            step = 1;
-                                        }
-                                        for (let row of (<any>table).getBinding().getContexts()) {
-                                            if (ibas.objects.isNull(row)) {
-                                                continue;
-                                            }
-                                            if (dragged === row) {
-                                                continue;
-                                            } else if (dropped === row) {
-                                                if (dropPosition === "Before") {
-                                                    dragged.getObject()[sortProperty] = index * step;
-                                                    index++;
-                                                    dropped.getObject()[sortProperty] = index * step;
-                                                    index++;
-                                                } else if (dropPosition === "After") {
-                                                    dropped.getObject()[sortProperty] = index * step;
-                                                    index++;
-                                                    dragged.getObject()[sortProperty] = index * step;
-                                                    index++;
-                                                }
-                                            } else {
-                                                row.getObject()[sortProperty] = index * step;
-                                                index++;
-                                            }
-                                        }
-                                        if (index > 1) {
-                                            table.getModel().refresh(true);
-                                        }
-                                    }
-                                }
-                            })
-                        );
-                    }
+                if (this.getSortIntervalStep() > 0 && this.getSortProperty() && this.getDragDropConfig().length === 0) {
+                    enableRowReordering(this, "rows", () =>
+                        this.getColumns().some(
+                            (column) => column instanceof DataColumn && column.getVisible() && ibas.strings.equalsIgnoreCase(column.getPropertyInfo()?.name, this.getSortProperty())
+                        )
+                    );
                 }
                 // 触发事件
                 this.fireUpdatePropertyColumns({ boInfo: boInfo });
@@ -1308,54 +1456,9 @@ namespace sap {
                 getChooseType(this: TreeTable): ibas.emChooseType {
                     return this.getProperty("chooseType");
                 },
-                /**
-                 * 设置选择类型
-                 * @param value 选择类型
-                 */
-                setChooseType(this: TreeTable, value: ibas.emChooseType): TreeTable {
-                    this.detachRowSelectionChange(changeSelectionStyle);
-                    this.setProperty("chooseType", value);
-                    if (value === ibas.emChooseType.SINGLE) {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.MultiToggle);
-                        this.setEnableSelectAll(false);
-                        this.attachRowSelectionChange(undefined, changeSelectionStyle);
-                    } else if (value === ibas.emChooseType.MULTIPLE) {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.MultiToggle);
-                        this.setEnableSelectAll(true);
-                    } else {
-                        this.setSelectionMode(sap.ui.table.SelectionMode.None);
-                        this.setEnableSelectAll(false);
-                    }
-                    return this;
-                },
-                /**
-                 * 重写设置是否全选
-                 */
-                setEnableSelectAll(this: TreeTable, value: boolean): TreeTable {
-                    if (!ibas.strings.isEmpty(ID_TABLE_PLUGIN_CHOOSE)) {
-                        this.removePlugin(ibas.strings.format(ID_TABLE_PLUGIN_CHOOSE, this.getId()));
-                        if (this.getChooseType() === ibas.emChooseType.MULTIPLE) {
-                            if (value === false) {
-                                this.addPlugin(
-                                    new sap.ui.table.plugins.MultiSelectionPlugin(ibas.strings.format(ID_TABLE_PLUGIN_CHOOSE, this.getId()), {
-                                        showHeaderSelector: true,
-                                        selectionChange(event: sap.ui.base.Event): void {
-                                            let table: any = event.getSource();
-                                            if (table instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                                                table = table.getParent();
-                                                if (table instanceof sap.ui.table.Table) {
-                                                    (<any>table).fireRowSelectionChange({ rowIndices: event.getParameter("indices") });
-                                                }
-                                            }
-                                        }
-                                    })
-                                );
-                                return this.setProperty("enableSelectAll", value);
-                            }
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.setEnableSelectAll.apply(this, arguments);
-                },
+                applySettings: applyTableSettings,
+                setChooseType,
+                setEnableSelectAll,
                 /**
                  * 获取选择的数据
                  */
@@ -1395,251 +1498,16 @@ namespace sap {
                  * 导出内容
                  */
                 toDataTable(this: TreeTable, onlySelected?: boolean): ibas.DataTable {
-                    let groupColumn: string = this.getGroupBy();
-                    let dataTable: ibas.DataTable = new ibas.DataTable();
-                    let dtColumn: ibas.DataTableColumn = new ibas.DataTableColumn();
-                    dtColumn.name = "$LEVEL";
-                    dtColumn.description = ibas.i18n.prop("openui5_level");
-                    dataTable.columns.add(dtColumn);
-                    for (let column of this.getColumns()) {
-                        // 组跳过
-                        if (groupColumn === column.getId()) {
-                            continue;
-                        }
-                        // 隐藏的跳过
-                        if (false === column.getVisible()) {
-                            continue;
-                        }
-                        let dtColumn: ibas.DataTableColumn = new ibas.DataTableColumn();
-                        dtColumn.name = column.getId();
-                        if (column.getLabel() instanceof sap.m.Label) {
-                            dtColumn.description = (<sap.m.Label>column.getLabel()).getText();
-                        } else if (typeof column.getLabel() === "string") {
-                            dtColumn.description = String(column.getLabel());
-                        }
-                        if (column.getVisible() !== true || ibas.strings.isEmpty(dtColumn.description)) {
-                            dtColumn.name = "." + dtColumn.name;
-                        }
-                        dataTable.columns.add(dtColumn);
-                    }
-                    for (let row of this.getRows()) {
-                        if (onlySelected === true && this.isIndexSelected(this.indexOfRow(row)) === false) {
-                            continue;
-                        }
-                        let dtRow: ibas.DataTableRow = new ibas.DataTableRow();
-                        dtRow.cells[0] = (<any>row).getLevel();
-                        for (let i: number = 1; i <= dataTable.columns.length; i++) {
-                            let cell: any = row.getCells()[i - 1];
-                            if (cell instanceof sap.m.InputBase) {
-                                dtRow.cells[i] = cell.getValue();
-                            } else if (cell instanceof sap.m.Text) {
-                                dtRow.cells[i] = cell.getText(true);
-                            } else if (cell instanceof sap.m.Link) {
-                                dtRow.cells[i] = cell.getText();
-                            } else if (cell instanceof sap.m.ObjectAttribute || cell instanceof sap.m.ObjectIdentifier || cell instanceof sap.m.ObjectStatus) {
-                                let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                builder.map(undefined, "");
-                                builder.map(null, "");
-                                builder.append(cell.getTitle());
-                                builder.append("\t");
-                                builder.append(cell.getText());
-                                dtRow.cells[i] = builder.toString();
-                            } else if (cell instanceof sap.m.ObjectNumber) {
-                                let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                builder.map(undefined, "");
-                                builder.map(null, "");
-                                builder.append(cell.getNumber());
-                                builder.append(" ");
-                                builder.append(cell.getUnit());
-                                dtRow.cells[i] = builder.toString();
-                            } else if (cell instanceof sap.m.Select) {
-                                dtRow.cells[i] = cell.getSelectedItem()?.getText();
-                                if (ibas.objects.isNull(dtRow.cells[i])) {
-                                    dtRow.cells[i] = "";
-                                }
-                            } else if (cell instanceof sap.m.FlexBox) {
-                                for (let item of cell.getItems()) {
-                                    dtRow.cells[i] = (<any>item).getText();
-                                    if (!ibas.strings.isEmpty(dtRow.cells[i])) {
-                                        break;
-                                    }
-                                }
-                                if (ibas.objects.isNull(dtRow.cells[i])) {
-                                    dtRow.cells[i] = "";
-                                }
-                            } else {
-                                dtRow.cells[i] = "";
-                            }
-                        }
-                        dataTable.rows.add(dtRow);
-                    }
-                    return dataTable;
+                    return exportTable(this, onlySelected);
                 },
                 init(this: TreeTable): void {
                     // 基类初始化
                     (<any>sap.ui.table.TreeTable.prototype).init.apply(this, arguments);
-                    // 监听行变化事件
-                    this.attachEvent("_rowsUpdated", undefined, () => {
-                        if (!this.hasListeners("nextDataSet")) {
-                            // 没有下个数据集监听
-                            return;
-                        }
-                        if (this.getBusy()) {
-                            // 忙状态不监听
-                            return;
-                        }
-                        let model: any = this.getModel(undefined);
-                        if (!ibas.objects.isNull(model)) {
-                            let data: any = model.getData();
-                            if (!ibas.objects.isNull(data)) {
-                                let dataCount: number = data.length;
-                                if (dataCount === undefined) {
-                                    // 存在绑定的对象路径问题
-                                    dataCount = data.rows?.length;
-                                    if (dataCount !== undefined) {
-                                        // 此路径存在数据
-                                        data = data.rows;
-                                    }
-                                }
-                                let visibleRow: number = this.getVisibleRowCount();
-                                if (dataCount > 0 && dataCount > visibleRow) {
-                                    let firstRow: number = this.getFirstVisibleRow(); // 当前页的第一行
-                                    if (firstRow === dataCount - visibleRow) {
-                                        // 调用事件
-                                        this.setBusy(true);
-                                        this.fireNextDataSet({ data: data[data.length - 1] });
-                                    }
-                                }
-                            }
-                        }
-                    });
-                    // 表格多选, selectionBehavior = Row 时
-                    // 点击表格行非第一列为单选，选择框为多选
-                    this.attachEvent("cellClick", undefined, (event: sap.ui.base.Event) => {
-                        let source: any = event.getSource();
-                        if (source instanceof TreeTable) {
-                            if (source.getChooseType() === ibas.emChooseType.MULTIPLE && source.getSelectionBehavior() === sap.ui.table.SelectionBehavior.Row) {
-                                let rowIndex: number = event.getParameter("rowIndex");
-                                if (rowIndex >= 0 && rowIndex < (<any>source)._getTotalRowCount()) {
-                                    if (this.isIndexSelected(rowIndex)) {
-                                        this.removeSelectionInterval(rowIndex, rowIndex);
-                                        event.preventDefault();
-                                    } else {
-                                        this.setSelectionInterval(rowIndex, rowIndex);
-                                        event.preventDefault();
-                                    }
-                                }
-                            }
-                        }
-                    });
+                    attachNextDataSet(this);
+                    attachCellSelection(this);
                 },
-                /** 退出 */
-                exit(this: TreeTable): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.ui.table.TreeTable.prototype).exit.apply(this, arguments);
-                },
-                // 1.70以上兼容问题
-                _hasSelectionPlugin(): boolean {
-                    if ((<any>sap.ui.table.TreeTable.prototype)._hasSelectionPlugin) {
-                        return (<any>sap.ui.table.TreeTable.prototype)._hasSelectionPlugin.apply(this, arguments);
-                    } else if ((<any>sap.ui.table.plugins.SelectionPlugin).findOn) {
-                        return (<any>sap.ui.table.plugins.SelectionPlugin).findOn(this) ? true : false;
-                    }
-                    return undefined;
-                },
-                setSelectionMode(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectionMode.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.setSelectionMode.apply(this, arguments);
-                },
-                setSelectedIndex(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectedIndex.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.setSelectedIndex.apply(this, arguments);
-                },
-                clearSelection(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.clearSelection.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.clearSelection.apply(this, arguments);
-                },
-                selectAll(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.selectAll.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.selectAll.apply(this, arguments);
-                },
-                getSelectedIndices(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.getSelectedIndices.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.getSelectedIndices.apply(this, arguments);
-                },
-                addSelectionInterval(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.addSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.addSelectionInterval.apply(this, arguments);
-                },
-                setSelectionInterval(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.setSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.setSelectionInterval.apply(this, arguments);
-                },
-                removeSelectionInterval(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.removeSelectionInterval.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.removeSelectionInterval.apply(this, arguments);
-                },
-                isIndexSelected(this: TreeTable): TreeTable {
-                    // tslint:disable-next-line: no-string-literal
-                    if (this["_hasSelectionPlugin"] && this["_hasSelectionPlugin"]() === true) {
-                        let plugin: any = this.getPlugins()[0];
-                        if (plugin instanceof sap.ui.table.plugins.MultiSelectionPlugin) {
-                            return plugin.isIndexSelected.apply(plugin, arguments);
-                        }
-                    }
-                    return sap.ui.table.TreeTable.prototype.isIndexSelected.apply(this, arguments);
-                }
+                _findAndfireCellEvent: fireCellEvent,
+                ...selectionMethods
             });
 
             /**
