@@ -80,7 +80,7 @@ namespace sap {
                         /** 数据信息 */
                         dataInfo: { type: "any" },
                         /** 查询条件 */
-                        criteria: { type: "any" },
+                        criteria: { type: "any" }
                     },
                     events: {}
                 },
@@ -128,25 +128,31 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: RepositoryComboBox): RepositoryComboBox {
-                    if (this.getItems().length === 0) {
-                        repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(),
-                            (values) => {
-                                if (values instanceof Error) {
-                                    ibas.logger.log(values);
+                    const isCurrent = repositories.latestRequest(this);
+                    this.destroyItems();
+                    repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(), (values) => {
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            for (const item of values) {
+                                const existing = this.getItemByKey(item.key);
+                                if (existing instanceof ui.core.ListItem) {
+                                    existing.setAdditionalText(item.text);
                                 } else {
-                                    for (let item of values) {
-                                        this.addItem(new SelectItem("", {
+                                    this.addItem(
+                                        new SelectItem("", {
                                             key: item.key,
                                             text: item.key,
-                                            additionalText: item.text,
-                                        }));
-                                    }
+                                            additionalText: item.text
+                                        })
+                                    );
                                 }
                             }
-                        );
-                    } else {
-                        ComboBox.prototype.loadItems.call(this, arguments);
-                    }
+                        }
+                    });
                     return this;
                 },
                 applySettings(this: RepositoryComboBox, mSettings: any): RepositoryComboBox {
@@ -162,12 +168,14 @@ namespace sap {
                     ComboBox.prototype.applySettings.call(this, mSettings);
                     // 包含筛选
                     this.setFilterFunction(function (sTerm: string, oItem: SelectItem): any {
-                        return oItem.getKey().match(new RegExp(sTerm, "i"))
-                            || oItem.getText()?.match(new RegExp(sTerm, "i"))
-                            || oItem.getAdditionalText()?.match(new RegExp(sTerm, "i"));
+                        return (
+                            oItem.getKey().match(new RegExp(sTerm, "i")) ||
+                            oItem.getText()?.match(new RegExp(sTerm, "i")) ||
+                            oItem.getAdditionalText()?.match(new RegExp(sTerm, "i"))
+                        );
                     });
                     return this;
-                },
+                }
             });
             /**
              * 多选下拉框（数据分割符）
@@ -294,7 +302,10 @@ namespace sap {
                  */
                 loadItems(this: PropertyMultiComboBox): PropertyMultiComboBox {
                     this.destroyItems();
-                    let boInfo: { code: string, name?: string } | string | Function = this.getDataInfo();
+                    const isCurrent = repositories.latestRequest(this);
+                    const dataInfo = this.getDataInfo();
+                    const bindingPath = this.getBindingPath("bindingValue");
+                    let boInfo: { code: string; name?: string } | string | Function = dataInfo;
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
@@ -309,7 +320,8 @@ namespace sap {
                     if (!boInfo || !boInfo.code) {
                         return this;
                     }
-                    let propertyName: string = this.getPropertyName();
+                    const configuredProperty = this.getPropertyName();
+                    let propertyName = configuredProperty;
                     if (ibas.strings.isEmpty(propertyName)) {
                         // 未设置属性则使用绑定的
                         propertyName = this.getBindingPath("bindingValue");
@@ -324,6 +336,14 @@ namespace sap {
                         boCode: ibas.config.applyVariables(boInfo.code),
                         boName: boInfo.name,
                         onCompleted: (opRslt) => {
+                            if (
+                                !isCurrent() ||
+                                this.getDataInfo() !== dataInfo ||
+                                this.getPropertyName() !== configuredProperty ||
+                                (ibas.strings.isEmpty(configuredProperty) && this.getBindingPath("bindingValue") !== bindingPath)
+                            ) {
+                                return;
+                            }
                             try {
                                 if (opRslt.resultCode !== 0) {
                                     throw new Error(opRslt.message);
@@ -386,7 +406,7 @@ namespace sap {
                         /** 数据信息 */
                         dataInfo: { type: "any" },
                         /** 查询条件 */
-                        criteria: { type: "any" },
+                        criteria: { type: "any" }
                     },
                     events: {}
                 },
@@ -434,28 +454,32 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: RepositoryMultiComboBox): RepositoryMultiComboBox {
+                    const isCurrent = repositories.latestRequest(this);
                     this.destroyItems();
-                    repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(),
-                        (values) => {
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                for (let item of values) {
-                                    let sItem: any = this.getItemByKey(item.key);
-                                    if (sItem instanceof ui.core.Item) {
-                                        sItem.setText(item.text);
-                                        sItem.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text));
-                                    } else {
-                                        this.addItem(new SelectItem("", {
+                    repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(), (values) => {
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            for (let item of values) {
+                                let sItem: any = this.getItemByKey(item.key);
+                                if (sItem instanceof ui.core.Item) {
+                                    sItem.setText(item.text);
+                                    sItem.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text));
+                                } else {
+                                    this.addItem(
+                                        new SelectItem("", {
                                             key: item.key,
                                             text: item.text,
                                             tooltip: ibas.strings.format("{0} - {1}", item.key, item.text)
-                                        }));
-                                    }
+                                        })
+                                    );
                                 }
                             }
                         }
-                    );
+                    });
                     return this;
                 }
             });

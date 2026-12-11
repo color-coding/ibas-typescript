@@ -122,9 +122,7 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserModules?user={0}&platform={1}&token={2}",
-                        caller.user, caller.platform, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserModules?user={0}&platform={1}&token={2}", caller.user, caller.platform, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
@@ -139,9 +137,7 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserPrivileges?user={0}&platform={1}&token={2}",
-                        caller.user, caller.platform, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserPrivileges?user={0}&platform={1}&token={2}", caller.user, caller.platform, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
@@ -155,9 +151,7 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserConfigs?user={0}&platform={1}&token={2}",
-                        caller.user, caller.platform, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserConfigs?user={0}&platform={1}&token={2}", caller.user, caller.platform, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
@@ -171,9 +165,7 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserQueries?user={0}&queryId={1}&token={2}",
-                        caller.user, caller.queryId, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserQueries?user={0}&queryId={1}&token={2}", caller.user, caller.queryId, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
@@ -191,78 +183,72 @@ namespace shell {
              * @param caller 调用者
              */
             fetchBizObjectInfo(caller: IBizObjectInfoCaller): void {
-                if (ibas.objects.isNull(caller.boCode)) {
-                    // 没有查询条件，直接返回
+                const code = caller.boCode;
+                if (ibas.objects.isNull(code)) {
                     caller.onCompleted(new ibas.OperationResult<IBizObjectInfo>());
                     return;
                 }
                 if (!caller.noCached) {
-                    // 优先使用缓存数据
-                    let data: DataWrapping = boInfoCache.get(caller.boCode);
-                    if (data instanceof DataWrapping) {
-                        if (data.data === EMPTY_BOINFO) {
-                            // 代理数据，则稍后重试
-                            setTimeout(() => this.fetchBizObjectInfo(caller), WAITING_TIME);
-                        } else if (!data.check()) {
-                            // 数据无效，则直接重试
-                            caller.noCached = true;
-                            this.fetchBizObjectInfo(caller);
+                    const cached = boInfoCache.get(code);
+                    if (cached?.check()) {
+                        if (ibas.strings.isEmpty(caller.boName)) {
+                            caller.onCompleted(new ibas.OperationResult<IBizObjectInfo>().addResults(cached.data));
                         } else {
-                            let opRsltInfo: ibas.OperationResult<any> = new ibas.OperationResult<IBizObjectInfo>();
-                            if (ibas.strings.isEmpty(caller.boName)) {
-                                // 不要求名称，则直接返回
-                                opRsltInfo.addResults(data.data);
-                            } else {
-                                // 要求名称，则全局查询
-                                for (let item of boInfoCache.values()) {
-                                    if (!(ibas.strings.equals(item.data.code, caller.boCode)
-                                        || ibas.strings.isWith(item.data.code, caller.boCode + ".", null))) {
-                                        continue;
-                                    }
-                                    if (!ibas.strings.equals(item.data.name, caller.boName)) {
-                                        continue;
-                                    }
-                                    opRsltInfo.addResults(item.data);
-                                }
-                            }
-                            caller.onCompleted(opRsltInfo);
-                        } return;
-                    } else {
-                        // 创建代理数据，减少方法请求次数
-                        boInfoCache.set(caller.boCode, new DataWrapping(EMPTY_BOINFO));
-                    }
-                }
-                let remoteRepository: ibas.IRemoteRepository = this.createRemoteRepository();
-                if (ibas.objects.isNull(remoteRepository)) {
-                    throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
-                }
-                let method: string = ibas.strings.format("fetchBizObjectInfo?user={0}&boCode={1}&token={2}", caller.user, caller.boCode, ibas.tokens.content(this.token));
-                remoteRepository.callRemoteMethod(method, undefined, (opRslt: ibas.IOperationResult<IBizObjectInfo>) => {
-                    if (opRslt.resultCode === 0) {
-                        let opRsltInfo: ibas.OperationResult<any> = new ibas.OperationResult<IBizObjectInfo>();
-                        for (let item of opRslt.resultObjects) {
-                            boInfoCache.set(item.code, new DataWrapping(item));
-                            if (!ibas.strings.isEmpty(caller.boName)) {
-                                if (!(ibas.strings.equals(item.code, caller.boCode)
-                                    || ibas.strings.isWith(item.code, caller.boCode + ".", null))) {
-                                    continue;
-                                }
-                                if (!ibas.strings.equals(item.name, caller.boName)) {
-                                    continue;
-                                }
-                            } else {
-                                if (!ibas.strings.equals(item.code, caller.boCode)) {
-                                    continue;
-                                }
-                            }
-                            opRsltInfo.addResults(item);
+                            const active = Array.from(boInfoCache.values())
+                                .filter((item) => item.check())
+                                .map((item) => item.data);
+                            caller.onCompleted(filterBizObjectInfo(caller, active));
                         }
-                        caller.onCompleted(opRsltInfo);
-                    } else {
-                        // 出错了
-                        caller.onCompleted(opRslt);
+                        return;
                     }
-                });
+                    const pending = pendingBoInfo.get(code);
+                    if (pending) {
+                        pending.push(caller);
+                        return;
+                    }
+                }
+
+                const callers = [caller];
+                if (!caller.noCached) {
+                    pendingBoInfo.set(code, callers);
+                }
+                let completed = false;
+                const complete = (result: ibas.IOperationResult<IBizObjectInfo>): void => {
+                    if (completed) {
+                        return;
+                    }
+                    completed = true;
+                    clearTimeout(timer);
+                    if (pendingBoInfo.get(code) === callers) {
+                        pendingBoInfo.delete(code);
+                    }
+                    if (result.resultCode === 0) {
+                        for (const item of result.resultObjects) {
+                            boInfoCache.set(item.code, new DataWrapping(item));
+                        }
+                    }
+                    for (const waiting of callers) {
+                        try {
+                            waiting.onCompleted(result.resultCode === 0 ? filterBizObjectInfo(waiting, result.resultObjects) : result);
+                        } catch (error) {
+                            ibas.logger.log(error);
+                        }
+                    }
+                };
+                const timer = setTimeout(
+                    () => complete(new ibas.OperationResult<IBizObjectInfo>(new Error(ibas.i18n.prop("sys_network_error")))),
+                    this.timeout > 0 ? this.timeout : BO_INFO_REQUEST_TIMEOUT
+                );
+                try {
+                    const remoteRepository = this.createRemoteRepository();
+                    if (ibas.objects.isNull(remoteRepository)) {
+                        throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
+                    }
+                    const method = ibas.strings.format("fetchBizObjectInfo?user={0}&boCode={1}&token={2}", caller.user, code, ibas.tokens.content(this.token));
+                    remoteRepository.callRemoteMethod(method, undefined, complete);
+                } catch (error) {
+                    complete(new ibas.OperationResult<IBizObjectInfo>(error));
+                }
             }
             /**
              * 查询用户功能
@@ -273,9 +259,7 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserFunctions?user={0}&token={1}",
-                        caller.user, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserFunctions?user={0}&token={1}", caller.user, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
@@ -289,36 +273,33 @@ namespace shell {
                 if (ibas.objects.isNull(remoteRepository)) {
                     throw new Error(ibas.i18n.prop("sys_invalid_parameter", "remoteRepository"));
                 }
-                let method: string =
-                    ibas.strings.format("fetchUserObjects?user={0}&token={1}",
-                        caller.user, ibas.tokens.content(this.token));
+                let method: string = ibas.strings.format("fetchUserObjects?user={0}&token={1}", caller.user, ibas.tokens.content(this.token));
                 remoteRepository.callRemoteMethod(method, undefined, (opRslt) => {
                     caller.onCompleted.call(ibas.objects.isNull(caller.caller) ? caller : caller.caller, opRslt);
                 });
             }
         }
-        /** 空数据 */
-        const EMPTY_BOINFO: IBizObjectInfo = {
-            name: "__EMPTY__",
-            code: "__EMPTY__",
-            type: "__EMPTY__",
-            properties: [],
-        };
-        /** 过期时间 */
         const EXPIRED_TIME: number = 900000;
-        /** 等待时间 */
-        const WAITING_TIME: number = 30;
-        /** 业务对象信息缓存 */
-        const boInfoCache: Map<string, DataWrapping> = new Map<string, DataWrapping>();
-        /** 数据容器 */
+        const BO_INFO_REQUEST_TIMEOUT: number = 30000;
+        const boInfoCache = new Map<string, DataWrapping>();
+        const pendingBoInfo = new Map<string, IBizObjectInfoCaller[]>();
+
+        function filterBizObjectInfo(caller: IBizObjectInfoCaller, results: Iterable<IBizObjectInfo>): ibas.IOperationResult<IBizObjectInfo> {
+            const result = new ibas.OperationResult<IBizObjectInfo>();
+            const named = !ibas.strings.isEmpty(caller.boName);
+            for (const item of results) {
+                const sameCode = ibas.strings.equals(item.code, caller.boCode);
+                if (named ? (sameCode || ibas.strings.isWith(item.code, caller.boCode + ".", null)) && ibas.strings.equals(item.name, caller.boName) : sameCode) {
+                    result.addResults(item);
+                }
+            }
+            return result;
+        }
+
         class DataWrapping {
             constructor(data: IBizObjectInfo) {
                 this.data = data;
-                if (this.data === null || this.data === EMPTY_BOINFO) {
-                    this.time = (WAITING_TIME * 3) + ibas.dates.now().getTime();
-                } else {
-                    this.time = EXPIRED_TIME + ibas.dates.now().getTime();
-                }
+                this.time = EXPIRED_TIME + ibas.dates.now().getTime();
             }
             /** 时间 */
             time: number;

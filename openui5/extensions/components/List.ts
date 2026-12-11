@@ -161,14 +161,6 @@ namespace sap {
                             }
                         }
                     });
-                },
-                /** 退出 */
-                exit(this: List): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.m.List.prototype).exit.apply(this, arguments);
                 }
             });
 
@@ -270,14 +262,6 @@ namespace sap {
                 init(this: Tree): void {
                     // 基类初始化
                     (<any>sap.m.Tree.prototype).init.apply(this, arguments);
-                },
-                /** 退出 */
-                exit(this: Tree): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.m.Tree.prototype).exit.apply(this, arguments);
                 }
             });
             /**
@@ -465,14 +449,6 @@ namespace sap {
                             }
                         }
                     });
-                },
-                /** 退出 */
-                exit(this: GridList): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.f.GridList.prototype).exit.apply(this, arguments);
                 }
             });
         }

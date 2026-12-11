@@ -23,6 +23,8 @@
     "openui5_currency_no_base_currency": "没有提供本位币",
     "openui5_currency_no_currency": "没有选择货币",
     "openui5_currency_no_date": "没有提供日期",
+    "openui5_currency_no_rate": "未找到 {0} 在 {1} 的汇率",
+    "openui5_currency_rate_timeout": "查询汇率超时",
     "openui5_currency_rate": "{0}/{1} = {2}",
     "openui5_currency_rate_settting": "正在查询汇率",
     "openui5_currency_rate_full": "{0}/{1} = {2}（完整汇率）",

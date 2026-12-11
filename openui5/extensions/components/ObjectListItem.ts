@@ -13,12 +13,10 @@ namespace sap {
              */
             sap.m.ObjectListItem.extend("sap.extension.m.ObjectListItem", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
             /**
              * 数据对象项目
@@ -31,23 +29,23 @@ namespace sap {
                         /** 用户字段模式 */
                         userFieldsMode: { type: "string" },
                         /** 属性过滤器 */
-                        propertyFilter: { type: "function" },
+                        propertyFilter: { type: "function" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: DataObjectListItem): { code: string, name?: string } | string | Function | shell.bo.IBizObjectInfo {
+                getDataInfo(this: DataObjectListItem): { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: DataObjectListItem, value: { code: string, name?: string } | string | Function | shell.bo.IBizObjectInfo): DataObjectListItem {
+                setDataInfo(this: DataObjectListItem, value: { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo): DataObjectListItem {
+                    repositories.latestRequest(this);
                     return this.setProperty("dataInfo", value);
                 },
                 /** 重构设置 */
@@ -60,26 +58,29 @@ namespace sap {
                     let dataInfo: any = this.getDataInfo();
                     if (typeof dataInfo === "string") {
                         dataInfo = {
-                            code: dataInfo,
+                            code: dataInfo
                         };
                     } else if (typeof dataInfo === "function") {
                         dataInfo = {
                             code: dataInfo.BUSINESS_OBJECT_CODE,
-                            name: ibas.objects.nameOf(dataInfo),
+                            name: ibas.objects.nameOf(dataInfo)
                         };
                     }
-                    if (typeof dataInfo === "object"
-                        && (!ibas.strings.isEmpty(this.getUserFieldsMode()) && !ibas.strings.equalsIgnoreCase(this.getUserFieldsMode(), "none"))) {
+                    if (dataInfo && typeof dataInfo === "object") {
                         if (dataInfo.properties instanceof Array) {
                             propertyControls.call(this, dataInfo);
                         } else {
-                            let info: { code: string, name?: string } = dataInfo;
+                            const isCurrent = repositories.latestRequest(this);
+                            let info: { code: string; name?: string } = dataInfo;
                             let boRepository: shell.bo.IBORepositoryShell = ibas.boFactory.create(shell.bo.BO_REPOSITORY_SHELL);
                             boRepository.fetchBizObjectInfo({
                                 user: ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_CODE),
                                 boCode: ibas.config.applyVariables(info.code),
                                 boName: info.name,
                                 onCompleted: (opRslt) => {
+                                    if (!isCurrent()) {
+                                        return;
+                                    }
                                     if (opRslt.resultCode !== 0) {
                                         ibas.logger.log(new Error(opRslt.message));
                                     } else {
@@ -90,19 +91,22 @@ namespace sap {
                         }
                     }
                     return this;
-                },
+                }
             });
             function propertyControls(this: DataObjectListItem, boInfo: shell.bo.IBizObjectInfo): void {
                 if (!boInfo || !(boInfo.properties instanceof Array)) {
                     return;
                 }
+                const propertyFilter = this.getPropertyFilter();
+                const generated = factories.regenerateProperties(this);
                 let ptyColumnMap: Map<shell.bo.IBizPropertyInfo, sap.m.ObjectAttribute> = new Map<any, any>();
                 for (let i: number = 0; i < this.getAttributes().length; i++) {
                     let item: sap.m.ObjectAttribute = this.getAttributes()[i];
-                    let bindingPath: string = managedobjects.bindingPath(item);
-                    let index: number = boInfo.properties.findIndex(c => c && ibas.strings.equalsIgnoreCase(c.name, bindingPath));
+                    const bindingPath = (managedobjects.bindingPath(item) ?? managedobjects.bindingPath(item, "text"))?.replace(/^\/(?=[^/]+$)/, "");
+                    let index: number = boInfo.properties.findIndex((c) => c && ibas.strings.equalsIgnoreCase(c.name, bindingPath));
                     if (index < 0) {
-                        return;
+                        ptyColumnMap.set(<any>{ position: i }, item);
+                        continue;
                     }
                     let property: shell.bo.IBizPropertyInfo = boInfo.properties[index];
                     if (!ibas.objects.isNull(property)) {
@@ -116,14 +120,17 @@ namespace sap {
                     }
                 }
                 if (this.getUserFieldsMode() === "attribute") {
-                    for (let property of boInfo.properties.sort((a, b) => a.position - b.position)) {
+                    for (let property of boInfo.properties.filter(Boolean).sort((a, b) => a.position - b.position)) {
                         if (ibas.objects.isNull(property)) {
                             continue;
                         }
                         if (ibas.objects.isNull(property.authorised)) {
                             continue;
                         }
-                        if (property.authorised === ibas.emAuthoriseType.NONE) {
+                        if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
+                            continue;
+                        }
+                        if (ptyColumnMap.has(property)) {
                             continue;
                         }
                         property = factories.newProperty(property, boInfo);
@@ -131,7 +138,7 @@ namespace sap {
                         if (property.systemed === true && element instanceof sap.m.ObjectAttribute) {
                             element.setTitle(ibas.i18n.prop(ibas.strings.format("bo_{0}_{1}", boInfo.name, property.name).toLowerCase()));
                         }
-                        ptyColumnMap.set(property, element);
+                        ptyColumnMap.set(property, generated(element));
                     }
                 }
                 // 排序并添加

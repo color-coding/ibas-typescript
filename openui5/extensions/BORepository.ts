@@ -30,6 +30,23 @@ namespace sap {
                 /** 注释 */
                 note: string;
             }
+            type FetchResult = ibas.IList<KeyText> | Error;
+
+            function completeOnce(onCompleted: (values: FetchResult) => void): (values: FetchResult) => void {
+                let completed = false;
+                return (values: FetchResult): void => {
+                    if (completed || !(onCompleted instanceof Function)) {
+                        return;
+                    }
+                    completed = true;
+                    try {
+                        onCompleted(values);
+                    } catch (error) {
+                        ibas.logger.log(error);
+                    }
+                };
+            }
+
             /**
              * 查询数据
              * @param boRepository 仓库实例
@@ -37,8 +54,8 @@ namespace sap {
              * @param criteria 查询
              * @param onCompleted 完成事件
              */
-            export function fetch(boRepository: ibas.BORepositoryApplication,
-                dataInfo: IDataInfo, criteria: ibas.ICriteria, onCompleted: (values: ibas.IList<KeyText> | Error) => void): void {
+            export function fetch(boRepository: ibas.BORepositoryApplication, dataInfo: IDataInfo, criteria: ibas.ICriteria, onCompleted: (values: FetchResult) => void): void {
+                const complete = completeOnce(onCompleted);
                 try {
                     if (!(boRepository instanceof ibas.BORepositoryApplication)) {
                         throw new Error(ibas.i18n.prop("sys_invalid_parameter", "boRepository"));
@@ -62,7 +79,9 @@ namespace sap {
                     if (ibas.strings.isEmpty(propertyText)) {
                         propertyText = propertyKey;
                     }
-                    let propertyNote: string = dataInfo.note;
+                    const keyPath = propertyKey.split(".");
+                    const textPath = propertyText.split(".");
+                    const notePath = dataInfo.note ? dataInfo.note.split(".") : undefined;
                     let methodName: string = ibas.strings.format("fetch{0}", boName);
                     let method: Function = boRepository[methodName];
                     if (!(method instanceof Function)) {
@@ -75,35 +94,40 @@ namespace sap {
                                 if (opRslt.resultCode !== 0) {
                                     throw new Error(opRslt.message);
                                 }
-                                let values: ibas.IList<KeyText> = new ibas.ArrayList<KeyText>();
-                                for (let item of opRslt.resultObjects) {
-                                    let value: KeyText;
-                                    let keys: ibas.IList<any> = propertyValues(item, propertyKey);
-                                    let texts: ibas.IList<any> = propertyValues(item, propertyText);
-                                    let notes: ibas.IList<any> = !ibas.strings.isEmpty(propertyNote) ? propertyValues(item, propertyNote) : undefined;
-                                    for (let index: number = 0; index < keys.length; index++) {
-                                        // 值全部转为字符类型
-                                        value = new KeyText();
-                                        value.key = String(keys[index]);
-                                        value.text = index < texts.length ? String(texts[index]) : "";
-                                        value.note = (notes && index < notes.length) ? String(notes[index]) : undefined;
-                                        values.add(value);
+                                const values = new ibas.ArrayList<KeyText>();
+                                for (const item of opRslt.resultObjects) {
+                                    const selectedRows = new Map<any[], number>();
+                                    for (const keyValue of readValues(item, keyPath, selectedRows)) {
+                                        // 描述和注释沿用键所在集合的行位置。
+                                        const textValue = readValues(item, textPath, selectedRows, 0, false).next().value;
+                                        const noteValue = notePath ? readValues(item, notePath, selectedRows, 0, false).next().value : undefined;
+                                        const keys = Array.isArray(keyValue) ? keyValue : [keyValue];
+                                        const texts = Array.isArray(textValue) ? textValue : [textValue];
+                                        const notes = Array.isArray(noteValue) ? noteValue : [noteValue];
+                                        for (let index = 0; index < keys.length; index++) {
+                                            if (ibas.objects.isNull(keys[index])) {
+                                                continue;
+                                            }
+                                            const text = texts[index];
+                                            const note = notes[index];
+                                            values.add(
+                                                new KeyText(
+                                                    String(keys[index]),
+                                                    ibas.objects.isNull(text) ? "" : String(text),
+                                                    ibas.objects.isNull(note) ? undefined : String(note)
+                                                )
+                                            );
+                                        }
                                     }
                                 }
-                                if (onCompleted instanceof Function) {
-                                    onCompleted(values);
-                                }
+                                complete(values);
                             } catch (error) {
-                                if (onCompleted instanceof Function) {
-                                    onCompleted(error);
-                                }
+                                complete(error);
                             }
                         }
                     });
                 } catch (error) {
-                    if (onCompleted instanceof Function) {
-                        onCompleted(error);
-                    }
+                    complete(error);
                 }
             }
             /**
@@ -112,202 +136,275 @@ namespace sap {
              * @param property 属性(items.code | code)
              */
             export function propertyValues(data: any, property: string): ibas.IList<any> {
-                let values: ibas.IList<ibas.KeyText> = new ibas.ArrayList<ibas.KeyText>();
-                let path: string = property.split(".")[0];
-                let value: any = data[path];
-                if (!ibas.objects.isNull(value)) {
-                    if (path.length < property.length) {
-                        property = property.substring(path.length);
-                        if (value instanceof Array) {
-                            for (let item of propertyValues(value, property)) {
-                                values.add(item);
-                            }
-                        }
-                    } else {
-                        values.add(value);
-                    }
+                const values = new ibas.ArrayList<any>();
+                for (const value of readValues(data, property.split("."), new Map<any[], number>())) {
+                    values.add(value);
                 }
                 return values;
             }
+
+            function* readValues(data: any, path: string[], selectedRows: Map<any[], number>, index = 0, expandArrays = true): IterableIterator<any> {
+                if (ibas.objects.isNull(data)) {
+                    return;
+                }
+                if (index === path.length) {
+                    yield data;
+                } else if (Array.isArray(data)) {
+                    const selectedRow = selectedRows.get(data);
+                    if (selectedRow !== undefined) {
+                        yield* readValues(data[selectedRow], path, selectedRows, index, expandArrays);
+                    } else if (expandArrays) {
+                        for (let row = 0; row < data.length; row++) {
+                            selectedRows.set(data, row);
+                            yield* readValues(data[row], path, selectedRows, index, expandArrays);
+                        }
+                        selectedRows.delete(data);
+                    }
+                } else {
+                    yield* readValues(data[path[index]], path, selectedRows, index + 1, expandArrays);
+                }
+            }
+
+            const BATCH_WAIT_TIME: number = 15;
+            const BATCH_MAX_KEYS: number = 30;
+            const BATCH_MAX_CONCURRENT_REQUESTS: number = 3;
+            const BATCH_EXPIRATION_TIME: number = 600000;
+            const BATCH_DEFAULT_REQUEST_TIMEOUT: number = 30000;
+            type KeyResult = KeyText[] | Error;
+            const batchesByRepository = new WeakMap<ibas.BORepositoryApplication, BatchQueue>();
+
             /**
-             * 批量查询数据，排队等待查询（等待15毫秒或30个条件）
-             * @param boRepository 仓库实例
-             * @param dataInfo 数据信息
-             * @param criteria 查询
-             * @param onCompleted 完成事件
+             * 批量查询键值。等待 15 毫秒，或累计 30 个不同的待查键时立即发出。
+             * 其他查询保留原条件，直接查询。
              */
-            export function batchFetch(boRepository: ibas.BORepositoryApplication,
-                dataInfo: IDataInfo, criteria: ibas.ICriteria, onCompleted: (values: ibas.IList<KeyText> | Error) => void): void {
-                let batchTask: BatchTask = batchTaskManager.create(boRepository, dataInfo);
-                batchTask.addTask(criteria, onCompleted);
-                if (!batchTask.isRunning()) {
-                    batchTask.do();
+            export function batchFetch(
+                boRepository: ibas.BORepositoryApplication,
+                dataInfo: IDataInfo,
+                criteria: ibas.ICriteria,
+                onCompleted: (values: FetchResult) => void
+            ): void {
+                const complete = completeOnce(onCompleted);
+                const keys = batchKeys(dataInfo, criteria);
+                if (!(boRepository instanceof ibas.BORepositoryApplication) || keys.length === 0) {
+                    fetch(boRepository, dataInfo, criteria, complete);
+                    return;
                 }
+                const type = typeof dataInfo.type === "string" ? dataInfo.type : ibas.objects.nameOf(dataInfo.type);
+                const batchKey = JSON.stringify([type, dataInfo.key, dataInfo.text, dataInfo.note]);
+                let queue = batchesByRepository.get(boRepository);
+                if (!queue) {
+                    queue = new BatchQueue(boRepository);
+                    batchesByRepository.set(boRepository, queue);
+                }
+                let batch = queue.batches.get(batchKey);
+                if (!batch) {
+                    batch = new BatchTask(queue, { type, key: dataInfo.key, text: dataInfo.text, note: dataInfo.note });
+                    queue.batches.set(batchKey, batch);
+                    setTimeout(() => queue.batches.delete(batchKey), BATCH_EXPIRATION_TIME);
+                }
+                batch.add(keys, complete);
             }
-            class BatchTask extends ibas.Action {
-                /** 等待时间 */
-                static CONFIG_ITEM_WAITTING_TIME: string = "waittingTime";
-                /** 过期时间 */
-                static CONFIG_ITEM_EXPIRATION_TIME: string = "expirationTime";
-                constructor() {
-                    super();
-                    this.tasks = new ibas.ArrayList<Task>();
-                    this.cachedDatas = new Map<string, ibas.KeyText>();
+
+            function batchKeys(dataInfo: IDataInfo, criteria: ibas.ICriteria): string[] {
+                if (
+                    !dataInfo?.type ||
+                    !dataInfo.key ||
+                    !criteria?.conditions?.length ||
+                    criteria.noChilds === false ||
+                    !ibas.objects.isNull(criteria.result) ||
+                    criteria.businessObject ||
+                    criteria.remarks ||
+                    criteria.sorts?.length ||
+                    criteria.childCriterias?.length ||
+                    [dataInfo.key, dataInfo.text, dataInfo.note].some((path) => path?.includes("."))
+                ) {
+                    return [];
                 }
-                /** 进行 */
-                do(): void {
-                    super.do();
-                    // 过期回收
-                    setTimeout(() => {
-                        this.done();
-                    }, this.getConfig(BatchTask.CONFIG_ITEM_EXPIRATION_TIME, 900000));
-                }
-                boRepository: ibas.BORepositoryApplication;
-                dataInfo: IDataInfo;
-                tasks: ibas.IList<Task>;
-                cachedDatas: Map<string, ibas.KeyText>;
-                protected run(): boolean {
-                    this.id = String(setInterval(() => {
-                        // 没有任务退出
-                        if (this.tasks.length === 0) {
-                            return;
-                        }
-                        // 合并查询条件
-                        let tasks: ibas.ArrayList<Task> = new ibas.ArrayList<Task>();
-                        let criteria: ibas.ICriteria = new ibas.Criteria();
-                        criteria.noChilds = true;
-                        for (let task of this.tasks) {
-                            if (ibas.objects.isNull(task)) {
-                                continue;
-                            }
-                            if (ibas.objects.isNull(task.criteria)) {
-                                continue;
-                            }
-                            let rValues: ibas.IList<ibas.KeyText> = new ibas.ArrayList<ibas.KeyText>();
-                            let newItem: ibas.ICondition;
-                            for (let item of task.criteria.conditions) {
-                                // 复制查询条件
-                                if (item.alias === task.dataInfo.key) {
-                                    let value: ibas.KeyText = this.cachedDatas.get(item.value);
-                                    if (!ibas.objects.isNull(value)) {
-                                        rValues.add(value);
-                                        continue;
-                                    }
-                                }
-                                criteria.conditions.add(newItem = ibas.objects.clone(item));
-                                if (item === task.criteria.conditions.firstOrDefault()) {
-                                    newItem.relationship = ibas.emConditionRelationship.OR;
-                                    if (item.bracketOpen > 0 && task.criteria.conditions.length > 1) {
-                                        newItem.bracketOpen++;
-                                    }
-                                } else if (item === task.criteria.conditions.lastOrDefault()) {
-                                    if (item.bracketClose > 0 && task.criteria.conditions.length > 1) {
-                                        newItem.bracketClose++;
-                                    }
-                                }
-                            }
-                            if (rValues.length > 0 && rValues.length >= task.criteria.conditions.length && task.onCompleted instanceof Function) {
-                                task.onCompleted(rValues);
-                            } else {
-                                tasks.add(task);
-                            }
-                        }
-                        this.tasks = new ibas.ArrayList<Task>();
-                        // 没有需要查询
-                        if (tasks.length === 0) {
-                            return;
-                        }
-                        fetch(this.boRepository, this.dataInfo, criteria, (values: ibas.IList<ibas.KeyText> | Error) => {
-                            if (values instanceof Error) {
-                                for (let task of tasks) {
-                                    if (task.onCompleted instanceof Function) {
-                                        task.onCompleted(values);
-                                    }
-                                }
-                            } else {
-                                for (let value of values) {
-                                    this.cachedDatas.set(value.key, value);
-                                }
-                                for (let task of tasks) {
-                                    if (task && task.criteria) {
-                                        let rValues: ibas.IList<ibas.KeyText> = new ibas.ArrayList<ibas.KeyText>();
-                                        if (task.criteria.conditions.contain(c => c.alias === task.dataInfo.key)) {
-                                            for (let item of task.criteria.conditions) {
-                                                if (item.alias === task.dataInfo.key) {
-                                                    let value: ibas.KeyText = this.cachedDatas.get(item.value);
-                                                    if (!ibas.objects.isNull(value)) {
-                                                        rValues.add(value);
-                                                    } else {
-                                                        // 没有查到数据，则原始值
-                                                        rValues.add(new ibas.KeyText(item.value, item.value));
-                                                    }
-                                                }
-                                            }
-                                        } else {
-                                            for (let item of this.cachedDatas.values()) {
-                                                rValues.add(item);
-                                            }
-                                        }
-                                        if (rValues.length === 0) {
-                                            continue;
-                                        }
-                                        if (task.onCompleted instanceof Function) {
-                                            task.onCompleted(rValues);
-                                        }
-                                    }
-                                }
-                            }
-                        });
-                    }, this.getConfig(BatchTask.CONFIG_ITEM_WAITTING_TIME, 30)));
-                    return false;
-                }
-                addTask(criteria: ibas.ICriteria, onCompleted: (values: ibas.IList<ibas.KeyText> | Error) => void): void {
-                    let task: Task = new Task();
-                    task.boRepository = this.boRepository;
-                    task.dataInfo = this.dataInfo;
-                    task.criteria = criteria;
-                    task.onCompleted = onCompleted;
-                    this.tasks.add(task);
-                }
-            }
-            class Task {
-                boRepository: ibas.BORepositoryApplication;
-                dataInfo: IDataInfo;
-                criteria: ibas.ICriteria;
-                onCompleted: (values: ibas.IList<ibas.KeyText> | Error) => void;
-            }
-            class BatchTaskManager {
-                batchTasks: Map<any, Map<any, BatchTask>>;
-                create(boRepository: ibas.BORepositoryApplication, dataInfo: IDataInfo): BatchTask {
-                    if (ibas.objects.isNull(this.batchTasks)) {
-                        this.batchTasks = new Map<any, Map<any, BatchTask>>();
+                const keys: string[] = [];
+                for (const condition of criteria.conditions) {
+                    if (
+                        !condition ||
+                        condition.alias !== dataInfo.key ||
+                        condition.operation !== ibas.emConditionOperation.EQUAL ||
+                        condition.comparedAlias ||
+                        condition.bracketOpen ||
+                        condition.bracketClose ||
+                        ibas.objects.isNull(condition.value) ||
+                        (keys.length > 0 && condition.relationship !== ibas.emConditionRelationship.OR)
+                    ) {
+                        return [];
                     }
-                    let values: Map<any, BatchTask> = this.batchTasks.get(boRepository);
-                    if (ibas.objects.isNull(values)) {
-                        this.batchTasks.set(boRepository, values = new Map<any, BatchTask>());
-                    }
-                    let value: BatchTask = values.get(dataInfo.type);
-                    if (ibas.objects.isNull(value)) {
-                        value = new BatchTask();
-                        value.boRepository = boRepository;
-                        value.dataInfo = dataInfo;
-                        value.addConfig(BatchTask.CONFIG_ITEM_WAITTING_TIME, 30);
-                        value.addConfig(BatchTask.CONFIG_ITEM_EXPIRATION_TIME, 600000);
-                        value.onDone = function (): void {
-                            values.delete(dataInfo.type);
-                            if (values.size === 0) {
-                                batchTaskManager.batchTasks.delete(boRepository);
-                                values = null;
+                    keys.push(String(condition.value));
+                }
+                return keys;
+            }
+
+            class BatchQueue {
+                readonly batches = new Map<string, BatchTask>();
+                private readonly waiting: (() => void)[] = [];
+                private active = 0;
+
+                constructor(private readonly boRepository: ibas.BORepositoryApplication) {}
+
+                enqueue(dataInfo: IDataInfo, criteria: ibas.ICriteria, complete: (values: FetchResult) => void): void {
+                    this.waiting.push(() => {
+                        let completed = false;
+                        const finish = (values: FetchResult): void => {
+                            if (completed) {
+                                return;
                             }
-                            clearInterval(Number(value.id));
-                            value = null;
+                            completed = true;
+                            clearTimeout(timer);
+                            try {
+                                complete(values);
+                            } finally {
+                                this.active--;
+                                Promise.resolve().then(() => this.dispatch());
+                            }
                         };
-                        values.set(dataInfo.type, value);
+                        const timeout = this.boRepository.timeout > 0 ? this.boRepository.timeout : BATCH_DEFAULT_REQUEST_TIMEOUT;
+                        const timer = setTimeout(() => finish(new Error(ibas.strings.format("{0} - {1}", 10408, ibas.i18n.prop("sys_network_error")))), timeout);
+                        fetch(this.boRepository, dataInfo, criteria, finish);
+                    });
+                    this.dispatch();
+                }
+
+                private dispatch(): void {
+                    while (this.active < BATCH_MAX_CONCURRENT_REQUESTS && this.waiting.length > 0) {
+                        const start = this.waiting.shift();
+                        this.active++;
+                        start();
                     }
-                    return value;
                 }
             }
-            const batchTaskManager: BatchTaskManager = new BatchTaskManager();
+
+            class BatchTask {
+                private readonly cachedDatas = new Map<string, KeyText[]>();
+                private readonly requests = new Map<string, Promise<KeyResult>>();
+                private pending = new Map<string, (value: KeyResult) => void>();
+                private timer: number;
+
+                constructor(
+                    private readonly queue: BatchQueue,
+                    private readonly dataInfo: IDataInfo
+                ) {}
+
+                add(keys: string[], complete: (values: FetchResult) => void): void {
+                    const requests = new Map<string, Promise<KeyText[]>>();
+                    for (const key of new Set(keys)) {
+                        requests.set(
+                            key,
+                            this.request(key).then((value) => {
+                                if (value instanceof Error) {
+                                    throw value;
+                                }
+                                return value;
+                            })
+                        );
+                    }
+                    Promise.all(keys.map((key) => requests.get(key))).then((values) => {
+                        const result = new ibas.ArrayList<KeyText>();
+                        for (const rows of values) {
+                            result.add(rows);
+                        }
+                        complete(result);
+                    }, complete);
+                }
+
+                private request(key: string): Promise<KeyResult> {
+                    const cached = this.cachedDatas.get(key);
+                    if (cached) {
+                        return Promise.resolve(cached);
+                    }
+                    const running = this.requests.get(key);
+                    if (running) {
+                        return running;
+                    }
+                    const request = new Promise<KeyResult>((resolve) => this.pending.set(key, resolve));
+                    this.requests.set(key, request);
+                    if (this.pending.size >= BATCH_MAX_KEYS) {
+                        this.flush();
+                    } else if (this.timer === undefined) {
+                        this.timer = setTimeout(() => this.flush(), BATCH_WAIT_TIME);
+                    }
+                    return request;
+                }
+
+                private flush(): void {
+                    clearTimeout(this.timer);
+                    this.timer = undefined;
+                    const pending = this.pending;
+                    this.pending = new Map<string, (value: KeyResult) => void>();
+                    this.queue.enqueue(this.dataInfo, this.criteria(pending.keys()), (values) => {
+                        const rowsByKey = new Map<string, KeyText[]>();
+                        if (!(values instanceof Error)) {
+                            for (const value of values) {
+                                const key = comparableKey(value.key);
+                                let rows = rowsByKey.get(key);
+                                if (!rows) {
+                                    rows = [];
+                                    rowsByKey.set(key, rows);
+                                }
+                                rows.push(value);
+                            }
+                        }
+                        for (const [key, resolve] of pending) {
+                            if (values instanceof Error) {
+                                this.finish(key, values, resolve);
+                                continue;
+                            }
+                            if (pending.size === 1) {
+                                this.finish(key, values, resolve);
+                                continue;
+                            }
+                            const rows = rowsByKey.get(comparableKey(key)) ?? [];
+                            if (rows.some((row) => row.key !== key)) {
+                                // 字符串表示不同时，由仓库用原键确认是否等值。
+                                this.queue.enqueue(this.dataInfo, this.criteria([key]), (matching) => {
+                                    this.finish(key, matching, resolve);
+                                });
+                            } else {
+                                this.finish(key, rows, resolve);
+                            }
+                        }
+                    });
+                }
+
+                private criteria(keys: Iterable<string>): ibas.ICriteria {
+                    const criteria = new ibas.Criteria();
+                    criteria.noChilds = true;
+                    for (const key of keys) {
+                        const condition = criteria.conditions.create();
+                        condition.alias = this.dataInfo.key;
+                        condition.value = key;
+                        if (criteria.conditions.length > 1) {
+                            condition.relationship = ibas.emConditionRelationship.OR;
+                        }
+                    }
+                    return criteria;
+                }
+
+                private finish(key: string, values: KeyResult, resolve: (value: KeyResult) => void): void {
+                    this.requests.delete(key);
+                    if (values instanceof Error) {
+                        resolve(values);
+                    } else if (values.length > 0) {
+                        this.cachedDatas.set(key, values);
+                        resolve(values);
+                    } else {
+                        resolve([new KeyText(key, key)]);
+                    }
+                }
+            }
+
+            function comparableKey(key: string): string {
+                const integer = /^([+-]?)(\d+)$/.exec(key);
+                if (integer) {
+                    const digits = integer[2].replace(/^0+(?=\d)/, "");
+                    return integer[1] === "-" && digits !== "0" ? "-" + digits : digits;
+                }
+                return key.toLowerCase();
+            }
         }
     }
 }

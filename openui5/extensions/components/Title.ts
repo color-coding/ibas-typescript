@@ -59,12 +59,11 @@ namespace sap {
                         /** 业务仓库 */
                         repository: { type: "any" },
                         /** 数据信息 */
-                        dataInfo: { type: "any" },
+                        dataInfo: { type: "any" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取业务仓库实例
                  */
@@ -97,19 +96,23 @@ namespace sap {
                  */
                 setBindingValue(this: RepositoryTitle, value: string): RepositoryTitle {
                     if (this.getBindingValue() !== value) {
-                        Text.prototype.setBindingValue.apply(this, arguments);
+                        repositories.latestRequest(this);
+                        this.destroyTooltip();
+                        Title.prototype.setBindingValue.apply(this, arguments);
                         if (!ibas.strings.isEmpty(value)) {
-                            let dataInfo: repository.IDataInfo = this.getDataInfo();
-                            if (ibas.objects.isNull(dataInfo)) {
-                                return this;
-                            }
                             this.describeValue(value);
                         }
                     }
                     return this;
                 },
                 describeValue(this: RepositoryTitle, value: string): void {
-                    let dataInfo: repository.IDataInfo = this.getDataInfo();
+                    const isCurrent = repositories.latestRequest(this);
+                    const bindingKey = String(value);
+                    const boRepository = this.getRepository();
+                    const dataInfo = this.getDataInfo();
+                    if (!dataInfo) {
+                        return;
+                    }
                     let criteria: ibas.ICriteria = new ibas.Criteria();
                     criteria.noChilds = true;
                     for (let item of String(value).split(ibas.DATA_SEPARATOR)) {
@@ -119,40 +122,41 @@ namespace sap {
                         let condition: ibas.ICondition = criteria.conditions.create();
                         condition.alias = dataInfo.key;
                         condition.value = item;
-                        if (criteria.conditions.length > 0) {
+                        if (criteria.conditions.length > 1) {
                             condition.relationship = ibas.emConditionRelationship.OR;
                         }
                     }
-                    repository.batchFetch(this.getRepository(), this.getDataInfo(), criteria,
-                        (values) => {
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                keyBudilder.map(null, "");
-                                keyBudilder.map(undefined, "");
-                                let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                textBudilder.map(null, "");
-                                textBudilder.map(undefined, "");
-                                for (let item of values) {
-                                    if (keyBudilder.length > 0) {
-                                        keyBudilder.append(ibas.DATA_SEPARATOR);
-                                    }
-                                    if (textBudilder.length > 0) {
-                                        textBudilder.append(ibas.DATA_SEPARATOR);
-                                        textBudilder.append(" ");
-                                    }
-                                    keyBudilder.append(item.key);
-                                    textBudilder.append(item.text);
-                                }
-                                // tslint:disable-next-line: triple-equals
-                                if (value === this.getProperty("bindingValue") || value == this.getProperty("bindingValue")) {
-                                    this.setText(textBudilder.toString());
-                                    this.setTooltip(ibas.strings.format("{0} - {1}", keyBudilder.toString(), textBudilder.toString()));
-                                }
-                            }
+                    if (criteria.conditions.length === 0) {
+                        return;
+                    }
+                    repository.batchFetch(boRepository, dataInfo, criteria, (values) => {
+                        if (!isCurrent() || this.getBindingValue() !== bindingKey || this.getRepository() !== boRepository || this.getDataInfo() !== dataInfo) {
+                            return;
                         }
-                    );
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                            keyBudilder.map(null, "");
+                            keyBudilder.map(undefined, "");
+                            let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                            textBudilder.map(null, "");
+                            textBudilder.map(undefined, "");
+                            for (let item of values) {
+                                if (keyBudilder.length > 0) {
+                                    keyBudilder.append(ibas.DATA_SEPARATOR);
+                                }
+                                if (textBudilder.length > 0) {
+                                    textBudilder.append(ibas.DATA_SEPARATOR);
+                                    textBudilder.append(" ");
+                                }
+                                keyBudilder.append(item.key);
+                                textBudilder.append(item.text);
+                            }
+                            this.setText(textBudilder.toString());
+                            this.setTooltip(ibas.strings.format("{0} - {1}", keyBudilder.toString(), textBudilder.toString()));
+                        }
+                    });
                 }
             });
         }

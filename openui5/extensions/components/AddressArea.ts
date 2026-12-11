@@ -15,26 +15,30 @@ namespace sap {
                         /** 语言 */
                         language: { type: "string", defaultValue: ibas.config.get(ibas.CONFIG_ITEM_LANGUAGE_CODE, "zh_CN") },
                         /** 数据地址 */
-                        dataUrl: { type: "string", },
+                        dataUrl: { type: "string" },
                         /** 过滤器（属性名称或方法） */
-                        filter: { type: "any", defaultValue: undefined },
+                        filter: { type: "any", defaultValue: undefined }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 setSelectedItem(this: RegionComboBox, value: sap.ui.core.Item): RegionComboBox {
                     ComboBox.prototype.setSelectedItem.apply(this, arguments);
                     this.fireSelectionChange({
                         selectedItem: value
                     });
                     this.fireChange({
-                        value: value.getText()
+                        value: value?.getText() ?? this.getValue()
                     });
                     return this;
                 },
+                destroyItems(this: RegionComboBox): RegionComboBox {
+                    repositories.latestRequest(this);
+                    return ComboBox.prototype.destroyItems.apply(this, arguments);
+                },
                 initItems(this: RegionComboBox, group?: string, selector?: (combobox: RegionComboBox) => void): RegionComboBox {
                     this.destroyItems();
+                    const isCurrent = repositories.latestRequest(this);
                     let url: string = this.getDataUrl();
                     if (ibas.strings.isEmpty(url)) {
                         return this;
@@ -61,12 +65,19 @@ namespace sap {
                         async: true,
                         cache: true,
                         success: function (data: any): void {
+                            if (!isCurrent()) {
+                                return;
+                            }
                             if (data instanceof Array) {
                                 let property: string = <string>that.getFilter();
-                                let filter: any = typeof property === "function" ? property
-                                    : typeof property === "string" ? (data: any): boolean => {
-                                        return data[property] === group;
-                                    } : undefined;
+                                let filter: any =
+                                    typeof property === "function"
+                                        ? property
+                                        : typeof property === "string"
+                                          ? (data: any): boolean => {
+                                                return data[property] === group;
+                                            }
+                                          : undefined;
                                 for (let item of data) {
                                     if (ibas.objects.isNull(item)) {
                                         continue;
@@ -93,16 +104,18 @@ namespace sap {
                                 }
                             }
                             that = null;
-                        },
+                        }
                     });
                     return this;
                 },
-                newItem(this: RegionComboBox, data: { code: string, name: string }): RegionComboBox {
+                newItem(this: RegionComboBox, data: { code: string; name: string }): RegionComboBox {
                     if (data && data.code && data.name) {
-                        this.addItem(new sap.ui.core.ListItem("", {
-                            key: data.code,
-                            text: data.name,
-                        }));
+                        this.addItem(
+                            new sap.ui.core.ListItem("", {
+                                key: data.code,
+                                text: data.name
+                            })
+                        );
                     }
                     return this;
                 }

@@ -9,6 +9,32 @@ namespace sap {
     export namespace extension {
         /** 组件工厂 */
         export namespace factories {
+            const generatedProperties = new WeakMap<sap.ui.core.Control, sap.ui.core.Element[]>();
+
+            /** 仅移除上一次根据元数据生成的控件。 */
+            export function regenerateProperties(owner: sap.ui.core.Control): <T extends sap.ui.core.Element>(element: T) => T {
+                for (const element of generatedProperties.get(owner) ?? []) {
+                    element.destroy();
+                }
+                const generated: sap.ui.core.Element[] = [];
+                generatedProperties.set(owner, generated);
+                return <T extends sap.ui.core.Element>(element: T): T => {
+                    if (element) {
+                        generated.push(element);
+                    }
+                    return element;
+                };
+            }
+
+            const valueHelpTriggers = new WeakMap<sap.m.Input, { data: ibas.Bindable; listener: ibas.IPropertyChangedListener }>();
+
+            export function detachValueHelpTrigger(input: sap.m.Input): void {
+                const trigger = valueHelpTriggers.get(input);
+                if (trigger) {
+                    trigger.data.removeListener(trigger.listener);
+                    valueHelpTriggers.delete(input);
+                }
+            }
 
             export namespace properties {
                 export function linkedObject(linkedObject: string): { property: string, criteria: ibas.ICriteria } {
@@ -56,38 +82,37 @@ namespace sap {
                         criteria: criteria,
                     };
                 }
-                export function fetchLinkedObjects(linked: { property: string, criteria: ibas.ICriteria },
-                    sKeyValue: string, onCompleted: (results: ibas.ArrayList<ibas.KeyText> | Error) => void): void {
-
-                    let boType: any = ibas.boFactory.classOf(linked.criteria.businessObject);
-                    if (boType instanceof Function) {
-                        let dataInfo: any = {
-                            type: boType,
-                            key: linked.property.split(":")[0],
-                            text: linked.property.split(":")[1],
-                        };
-                        let boRepository: any;
-                        if (!BO_REPOSITORIES.has(dataInfo)) {
-                            boRepository = ibas.businessobjects.repositories.of(dataInfo.type);
-                            if (ibas.objects.isNull(boRepository)) {
-                                onCompleted(new Error("repository not found."));
-                                return;
-                            }
-                            BO_REPOSITORIES.set(dataInfo.type, boRepository);
+                export function fetchLinkedObjects(
+                    linked: { property: string; criteria: ibas.ICriteria },
+                    sKeyValue: string,
+                    onCompleted: (results: ibas.ArrayList<ibas.KeyText> | Error) => void
+                ): void {
+                    try {
+                        const boType = ibas.boFactory.classOf(linked.criteria.businessObject);
+                        if (!(boType instanceof Function)) {
+                            throw new Error(ibas.i18n.prop("sys_invalid_parameter", "businessObject"));
                         }
-                        let criteria: ibas.ICriteria = new ibas.Criteria();
-                        criteria.result = -1;
-                        criteria.noChilds = true;
-                        let condition: ibas.ICondition = criteria.conditions.create();
-                        condition.alias = dataInfo.text ? dataInfo.text : dataInfo.key;
+                        const [key, text] = linked.property.split(":");
+                        const dataInfo: repository.IDataInfo = { type: boType, key, text };
+                        let boRepository = BO_REPOSITORIES.get(boType);
+                        if (ibas.objects.isNull(boRepository)) {
+                            boRepository = ibas.businessobjects.repositories.of(boType);
+                            BO_REPOSITORIES.set(boType, boRepository);
+                        }
+                        const criteria = linked.criteria.clone();
+                        criteria.result = criteria.result ?? -1;
+                        criteria.noChilds = criteria.noChilds ?? criteria.childCriterias.length === 0;
+                        if (criteria.conditions.length > 1) {
+                            criteria.conditions.firstOrDefault().bracketOpen++;
+                            criteria.conditions.lastOrDefault().bracketClose++;
+                        }
+                        const condition = criteria.conditions.create();
+                        condition.alias = text || key;
                         condition.value = sKeyValue;
                         condition.operation = ibas.emConditionOperation.CONTAIN;
-
-                        repository.fetch(repositories.repository(boRepository), dataInfo, criteria,
-                            (values) => {
-                                onCompleted(values);
-                            }
-                        );
+                        repository.fetch(repositories.repository(boRepository), dataInfo, criteria, onCompleted);
+                    } catch (error) {
+                        onCompleted(error);
                     }
                 }
             }
@@ -215,7 +240,7 @@ namespace sap {
                                         text: linked.property.split(":")[1],
                                     };
                                     let boRepository: any;
-                                    if (!BO_REPOSITORIES.has(dataInfo)) {
+                                    if (!BO_REPOSITORIES.has(dataInfo.type)) {
                                         boRepository = ibas.businessobjects.repositories.of(dataInfo.type);
                                         if (ibas.objects.isNull(boRepository)) {
                                             throw new Error(ibas.strings.format("not found {0}'s repository.", ibas.objects.nameOf(dataInfo.type)));
@@ -304,44 +329,47 @@ namespace sap {
                         input.setRequired(property.required);
                         input.setEditable(property.authorised === ibas.emAuthoriseType.ALL ? true : false);
                         // 自动触发选择
-                        if (property.valueChooseType === ibas.emChooseType.SINGLE) {
-                            if (!ibas.strings.isEmpty(property.triggerByProperty)) {
-                                input.attachModelContextChange(undefined, function (event: sap.ui.base.Event): void {
-                                    let source: any = event.getSource();
-                                    if (source instanceof sap.m.Input) {
-                                        let data: any = source.getBindingContext()?.getObject();
-                                        if (data instanceof ibas.Bindable) {
-                                            data.removeListener(ibas.strings.format("{0}_{1}", data.toString(), property.name));
-                                            data.registerListener({
-                                                id: ibas.strings.format("{0}_{1}", data.toString(), property.name),
-                                                propertyChanged(name: string): void {
-                                                    let value: any = data[name];
-                                                    if (ibas.strings.isWith(name, "userFields/", undefined)) {
-                                                        let index: string = name.substring(name.indexOf("/") + 1);
-                                                        if (ibas.numbers.isNumber(index)) {
-                                                            let userFields: ibas.IUserFields = data.userFields;
-                                                            if (userFields instanceof ibas.UserFields) {
-                                                                let userField: ibas.IUserField = userFields.get(ibas.numbers.valueOf(index));
-                                                                if (userField instanceof ibas.UserField) {
-                                                                    name = userField.name;
-                                                                    value = userField.value;
-                                                                }
-                                                            }
-                                                        }
-                                                    }
-                                                    if (ibas.strings.equalsIgnoreCase(name, property.triggerByProperty)) {
-                                                        source.fireValueHelpRequest({
-                                                            resultCount: 1,
-                                                            triggerProperty: property.triggerByProperty,
-                                                            triggerValue: value,
-                                                        });
-                                                    }
+                        if (input instanceof m.Input && property.valueChooseType === ibas.emChooseType.SINGLE && !ibas.strings.isEmpty(property.triggerByProperty)) {
+                            input.attachModelContextChange(undefined, (event: sap.ui.base.Event): void => {
+                                const source = event.getSource() as m.Input;
+                                const data = source.getBindingContext()?.getObject();
+                                const previous = valueHelpTriggers.get(source);
+                                if (previous?.data === data) {
+                                    return;
+                                }
+                                detachValueHelpTrigger(source);
+                                if (!(data instanceof ibas.Bindable)) {
+                                    return;
+                                }
+                                const listener: ibas.IPropertyChangedListener = {
+                                    propertyChanged(name: string): void {
+                                        if (source.isDestroyed() || source.getBindingContext()?.getObject() !== data || !source.getEditable()) {
+                                            return;
+                                        }
+                                        let value = data[name];
+                                        if (name.startsWith("userFields/")) {
+                                            const index = name.substring("userFields/".length);
+                                            const userFields: ibas.IUserFields = (<any>data).userFields;
+                                            if (ibas.numbers.isNumber(index) && userFields instanceof ibas.UserFields) {
+                                                const userField = userFields.get(ibas.numbers.valueOf(index));
+                                                if (userField instanceof ibas.UserField) {
+                                                    name = userField.name;
+                                                    value = userField.value;
                                                 }
+                                            }
+                                        }
+                                        if (ibas.strings.equalsIgnoreCase(name, property.triggerByProperty)) {
+                                            (<any>source).fireValueHelpRequest({
+                                                resultCount: 1,
+                                                triggerProperty: property.triggerByProperty,
+                                                triggerValue: value
                                             });
                                         }
                                     }
-                                });
-                            }
+                                };
+                                data.registerListener(listener);
+                                valueHelpTriggers.set(source, { data, listener });
+                            });
                         }
                         // 是否可修改
                         if (property.valueInputable === true && input instanceof m.Input) {
@@ -420,7 +448,7 @@ namespace sap {
                                         text: linked.property.split(":")[1],
                                     };
                                     let boRepository: any;
-                                    if (!BO_REPOSITORIES.has(dataInfo)) {
+                                    if (!BO_REPOSITORIES.has(dataInfo.type)) {
                                         boRepository = ibas.businessobjects.repositories.of(dataInfo.type);
                                         if (ibas.objects.isNull(boRepository)) {
                                             throw new Error(ibas.strings.format("not found {0}'s repository.", ibas.objects.nameOf(dataInfo.type)));
@@ -510,8 +538,8 @@ namespace sap {
                                     };
                                 }
                                 if (!ibas.objects.isNull(dataInfo)) {
-                                    if (BO_REPOSITORIES.has(dataInfo)) {
-                                        boRepository = BO_REPOSITORIES.get(dataInfo);
+                                    if (BO_REPOSITORIES.has(dataInfo.type)) {
+                                        boRepository = BO_REPOSITORIES.get(dataInfo.type);
                                     } else {
                                         boRepository = ibas.businessobjects.repositories.of(dataInfo.type);
                                         if (ibas.objects.isNull(boRepository)) {
@@ -613,39 +641,42 @@ namespace sap {
                             || ibas.strings.isEmpty(criteria.businessObject)) {
                             return;
                         }
-                        // 处理变量
-                        for (let item of criteria.conditions) {
-                            if (ibas.strings.isWith(item.value, "${", "}")) {
-                                item.value = ibas.variablesManager.getValue(item.value);
+                        const requestCriteria = criteria.clone();
+                        for (const condition of requestCriteria.conditions) {
+                            if (ibas.strings.isWith(condition.value, "${", "}")) {
+                                condition.value = ibas.variablesManager.getValue(condition.value);
                             }
                         }
-                        let resultCount: number = event.getParameter("resultCount");
-                        let triggerProperty: string = event.getParameter("triggerProperty");
-                        let triggerValue: string = event.getParameter("triggerValue");
-                        let source: any = sap.ui.getCore().byId(event.getParameter("id"));
+                        const resultCount: number = event.getParameter("resultCount");
+                        const triggerProperty: string = event.getParameter("triggerProperty");
+                        const triggerValue: string = event.getParameter("triggerValue");
+                        if (resultCount > 0 && !ibas.strings.isEmpty(triggerProperty) && !ibas.strings.isEmpty(triggerValue)) {
+                            requestCriteria.result = resultCount;
+                        }
+                        const source = event.getSource() as sap.m.Input;
+                        const trigger = source.getBindingContext()?.getObject();
+                        const isCurrent = repositories.latestRequest(source);
                         ibas.servicesManager.runChooseService<any>({
-                            trigger: source.getBindingContext()?.getObject(),
-                            boCode: criteria.businessObject,
-                            criteria: resultCount > 0 && !ibas.strings.isEmpty(triggerProperty) && !ibas.strings.isEmpty(triggerValue)
-                                ? function (): ibas.ICriteria {
-                                    // 要求返回默认结果
-                                    let nCriteria: ibas.ICriteria = criteria.clone();
-                                    nCriteria.result = resultCount;
-                                    return nCriteria;
-                                }() : criteria,
+                            trigger,
+                            boCode: requestCriteria.businessObject,
+                            criteria: requestCriteria,
                             chooseType: chooseType >= 0 ? chooseType : ibas.emChooseType.MULTIPLE,
                             onCompleted: (selecteds) => {
+                                if (!isCurrent() || source.getBindingContext()?.getObject() !== trigger) {
+                                    return;
+                                }
+                                let selectedProperty = property;
                                 if (selecteds instanceof ibas.DataTable) {
                                     selecteds = <any>selecteds.convert({ format: true, nameAs: "index" });
-                                    property = "0";
+                                    selectedProperty = "0";
                                 }
                                 if (source instanceof sap.m.InputBase && selecteds instanceof Array) {
                                     if (selecteds.length === 1) {
                                         for (let item of selecteds) {
-                                            if (ibas.strings.isEmpty(property)) {
+                                            if (ibas.strings.isEmpty(selectedProperty)) {
                                                 source.setValue(item);
                                             } else {
-                                                source.setValue(item[property]);
+                                                source.setValue(item[selectedProperty]);
                                             }
                                         }
                                     } else {
@@ -654,10 +685,10 @@ namespace sap {
                                             if (builder.length > 0) {
                                                 builder.append(ibas.DATA_SEPARATOR);
                                             }
-                                            if (ibas.strings.isEmpty(property)) {
+                                            if (ibas.strings.isEmpty(selectedProperty)) {
                                                 builder.append(item);
                                             } else {
-                                                builder.append(item[property]);
+                                                builder.append(item[selectedProperty]);
                                             }
                                         }
                                         source.setValue(builder.toString());

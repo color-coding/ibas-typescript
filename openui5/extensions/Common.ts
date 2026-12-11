@@ -31,7 +31,7 @@ namespace sap {
              * @param value 值
              */
             export function dataInfo(value: repository.IDataInfo): repository.IDataInfo {
-                let dataInfo: repository.IDataInfo = { type: undefined, key: undefined, text: undefined };
+                let dataInfo: repository.IDataInfo = { type: undefined, key: undefined, text: undefined, note: undefined };
                 if (typeof value === "string") {
                     dataInfo.type = ibas.boFactory.classOf(ibas.config.applyVariables(value));
                 } else if (typeof value === "function") {
@@ -82,6 +82,26 @@ namespace sap {
                     }
                 }
                 return criteria;
+            }
+
+            const latestRequests = new WeakMap<object, object>();
+
+            /** 检查异步查询是否仍是该控件最新发起的请求。 */
+            export function latestRequest(owner: object): () => boolean {
+                const request = {};
+                latestRequests.set(owner, request);
+                return () => latestRequests.get(owner) === request && !(owner as { isDestroyed?: () => boolean }).isDestroyed?.();
+            }
+
+            /** 按绑定值的原顺序返回属性描述，缺少描述时保留原值。 */
+            export function propertyDescriptions(value: string, options: shell.bo.IBizPropertyValue[]): string[] {
+                const descriptions = new Map<string, string>();
+                for (const option of options ?? []) {
+                    descriptions.set(String(option.value), option.description);
+                }
+                const text = String(value);
+                const keys = descriptions.has(text) ? [text] : text.split(ibas.DATA_SEPARATOR);
+                return keys.map((key) => descriptions.get(key) || key);
             }
 
             const hasViewServiceMap: Map<any, boolean> = new Map<any, boolean>();

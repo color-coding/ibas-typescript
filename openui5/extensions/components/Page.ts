@@ -28,14 +28,6 @@ namespace sap {
                     this.bindObject("/");
                     sap.m.Page.prototype.setModel.apply(this, arguments);
                     return this;
-                },
-                /** 退出 */
-                exit(this: Page): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.m.Page.prototype).exit.apply(this, arguments);
                 }
             });
             /**
@@ -71,7 +63,8 @@ namespace sap {
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: DataPage, value: { code: string, name?: string } | string | Function | shell.bo.IBizObjectInfo): DataPage {
+                setDataInfo(this: DataPage, value: { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo): DataPage {
+                    repositories.latestRequest(this);
                     return this.setProperty("dataInfo", value);
                 },
                 /** 重构设置 */
@@ -107,6 +100,7 @@ namespace sap {
                     return this;
                 },
                 updatePropertyControls(this: DataPage, boInfo: shell.bo.IBizObjectInfo): void {
+                    const isCurrent = repositories.latestRequest(this);
                     if (ibas.objects.isNull(boInfo)) {
                         let dataInfo: any = this.getDataInfo();
                         if (typeof dataInfo === "string") {
@@ -119,7 +113,7 @@ namespace sap {
                                 name: ibas.objects.nameOf(dataInfo),
                             };
                         }
-                        if (typeof dataInfo === "object") {
+                        if (dataInfo && typeof dataInfo === "object") {
                             if (dataInfo.properties instanceof Array) {
                                 this.updatePropertyControls(dataInfo);
                             } else {
@@ -130,6 +124,9 @@ namespace sap {
                                     boCode: ibas.config.applyVariables(info.code),
                                     boName: info.name,
                                     onCompleted: (opRslt) => {
+                                        if (!isCurrent()) {
+                                            return;
+                                        }
                                         if (opRslt.resultCode !== 0) {
                                             ibas.logger.log(new Error(opRslt.message));
                                         } else if (opRslt.resultObjects.length > 0) {
@@ -297,6 +294,8 @@ namespace sap {
                 if (!boInfo || !(boInfo.properties instanceof Array)) {
                     return;
                 }
+                const propertyFilter = this.getPropertyFilter();
+                const generated = factories.regenerateProperties(this);
                 // 查询未存在的属性
                 let properties: shell.bo.IBizPropertyInfo[] = Object.assign([], boInfo.properties);
                 let layout: any = sap.ui.getCore().byId(this.getId() + "_commonSplit");
@@ -312,7 +311,7 @@ namespace sap {
                     if (ibas.objects.isNull(property.authorised)) {
                         continue;
                     }
-                    if (property.authorised === ibas.emAuthoriseType.NONE) {
+                    if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
                         continue;
                     }
                     if (ibas.objects.isNull(splitter)) {
@@ -355,94 +354,114 @@ namespace sap {
                     // 创建未存在的控件
                     if (splitter instanceof sap.ui.layout.form.SimpleForm) {
                         property = factories.newProperty(property, boInfo);
-                        splitter.addContent(new sap.m.Label("", {
-                            text: property.systemed !== true ? property.description :
-                                ibas.i18n.prop(ibas.strings.format("bo_{0}_{1}", boInfo.name, property.name).toLowerCase())
-                        }));
-                        control = factories.newComponent(property, "Input", !ibas.strings.isEmpty(property.linkedObject) ? (event) => {
-                            let source: any = sap.ui.getCore().byId(event.getParameter("id"));
-                            if (source instanceof sap.m.Input && event.getId() === "changed") {
-                                let chsInfo: string = source.getTooltip_AsString();
-                                if (ibas.strings.isEmpty(chsInfo)) {
-                                    return;
-                                }
-                                let criteria: ibas.ICriteria = ibas.criterias.valueOf(chsInfo);
-                                if (ibas.strings.isEmpty(criteria.remarks)) {
-                                    return;
-                                }
-                                let selecteds: any[] = event.getParameter("selecteds");
-                                if (!(selecteds instanceof Array)) {
-                                    return;
-                                }
-                                let boData: any = splitter.getParent()?.getBindingContext()?.getObject();
-                                if (!(boData instanceof ibas.BusinessObject)) {
-                                    return;
-                                }
-                                for (let pItem of criteria.remarks.split(";")) {
-                                    if (pItem.indexOf("=") <= 0) {
-                                        continue;
-                                    }
-                                    let value: any;
-                                    let tarName: string = ibas.strings.trim(pItem.split("=")[0]);
-                                    let surName: string = ibas.strings.trim(pItem.split("=")[1]);
-                                    if (selecteds.length === 1) {
-                                        for (let item of selecteds) {
-                                            if (item instanceof ibas.BusinessObject
-                                                && ibas.strings.isWith(surName, "U_", undefined)) {
-                                                let userField: ibas.IUserField = item?.userFields?.get(surName);
-                                                if (!ibas.objects.isNull(userField)) {
-                                                    value = userField.value;
-                                                }
-                                            } else if (item instanceof Object) {
-                                                value = item[surName];
-                                            } else {
-                                                value = item;
-                                            }
-                                        }
-                                    } else {
-                                        let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                        builder.map(null, "");
-                                        builder.map(undefined, "");
-                                        for (let item of selecteds) {
-                                            if (builder.length > 0) {
-                                                builder.append(ibas.DATA_SEPARATOR);
-                                            }
-                                            if (item instanceof ibas.BusinessObject
-                                                && ibas.strings.isWith(surName, "U_", undefined)) {
-                                                let userField: ibas.IUserField = item?.userFields?.get(surName);
-                                                if (!ibas.objects.isNull(userField)) {
-                                                    builder.append(userField.value);
-                                                }
-                                            } else if (item instanceof Object) {
-                                                builder.append(item[surName]);
-                                            } else {
-                                                builder.append(item);
-                                            }
-                                        }
-                                        value = builder.toString();
-                                    }
-                                    // 通过主对象赋值
-                                    if (ibas.strings.isWith(tarName, "U_", undefined)) {
-                                        let userField: ibas.IUserField = boData?.userFields.get(tarName);
-                                        if (!ibas.objects.isNull(userField)) {
-                                            userField.value = value;
-                                        }
-                                    } else {
-                                        boData[tarName] = value;
-                                    }
-                                }
-                            }
-                        } : undefined);
+                        splitter.addContent(
+                            generated(
+                                new sap.m.Label("", {
+                                    text:
+                                        property.systemed !== true
+                                            ? property.description
+                                            : ibas.i18n.prop(ibas.strings.format("bo_{0}_{1}", boInfo.name, property.name).toLowerCase())
+                                })
+                            )
+                        );
+                        control = factories.newComponent(
+                            property,
+                            "Input",
+                            !ibas.strings.isEmpty(property.linkedObject)
+                                ? (event) => {
+                                      let source: any = sap.ui.getCore().byId(event.getParameter("id"));
+                                      if (source instanceof sap.m.Input && event.getId() === "changed") {
+                                          let chsInfo: string = source.getTooltip_AsString();
+                                          if (ibas.strings.isEmpty(chsInfo)) {
+                                              return;
+                                          }
+                                          let criteria: ibas.ICriteria = ibas.criterias.valueOf(chsInfo);
+                                          if (ibas.strings.isEmpty(criteria.remarks)) {
+                                              return;
+                                          }
+                                          let selecteds: any[] = event.getParameter("selecteds");
+                                          if (!(selecteds instanceof Array)) {
+                                              return;
+                                          }
+                                          let boData: any = splitter.getParent()?.getBindingContext()?.getObject();
+                                          if (!(boData instanceof ibas.BusinessObject)) {
+                                              return;
+                                          }
+                                          for (let pItem of criteria.remarks.split(";")) {
+                                              if (pItem.indexOf("=") <= 0) {
+                                                  continue;
+                                              }
+                                              let value: any;
+                                              let tarName: string = ibas.strings.trim(pItem.split("=")[0]);
+                                              let surName: string = ibas.strings.trim(pItem.split("=")[1]);
+                                              if (selecteds.length === 1) {
+                                                  for (let item of selecteds) {
+                                                      if (item instanceof ibas.BusinessObject && ibas.strings.isWith(surName, "U_", undefined)) {
+                                                          let userField: ibas.IUserField = item?.userFields?.get(surName);
+                                                          if (!ibas.objects.isNull(userField)) {
+                                                              value = userField.value;
+                                                          }
+                                                      } else if (item instanceof Object) {
+                                                          value = item[surName];
+                                                      } else {
+                                                          value = item;
+                                                      }
+                                                  }
+                                              } else {
+                                                  let builder: ibas.StringBuilder = new ibas.StringBuilder();
+                                                  builder.map(null, "");
+                                                  builder.map(undefined, "");
+                                                  for (let item of selecteds) {
+                                                      if (builder.length > 0) {
+                                                          builder.append(ibas.DATA_SEPARATOR);
+                                                      }
+                                                      if (item instanceof ibas.BusinessObject && ibas.strings.isWith(surName, "U_", undefined)) {
+                                                          let userField: ibas.IUserField = item?.userFields?.get(surName);
+                                                          if (!ibas.objects.isNull(userField)) {
+                                                              builder.append(userField.value);
+                                                          }
+                                                      } else if (item instanceof Object) {
+                                                          builder.append(item[surName]);
+                                                      } else {
+                                                          builder.append(item);
+                                                      }
+                                                  }
+                                                  value = builder.toString();
+                                              }
+                                              // 通过主对象赋值
+                                              if (ibas.strings.isWith(tarName, "U_", undefined)) {
+                                                  let userField: ibas.IUserField = boData?.userFields.get(tarName);
+                                                  if (!ibas.objects.isNull(userField)) {
+                                                      userField.value = value;
+                                                  }
+                                              } else {
+                                                  boData[tarName] = value;
+                                              }
+                                          }
+                                      }
+                                  }
+                                : undefined
+                        );
                         if (control instanceof sap.m.TextArea) {
                             control.setRows(3);
                         }
-                        splitter.addContent(control);
+                        splitter.addContent(generated(control));
                     }
                     // 默认是否显示自定义字段界面
                     if (splitter.getContent().length > 0) {
                         if (splitter.getParent() instanceof sap.ui.layout.DynamicSideContent && ibas.config.get(CONFIG_ITEM_AUTO_SHOW_USER_FIELDS_SIDE, false)) {
                             (<sap.ui.layout.DynamicSideContent>splitter.getParent()).setShowSideContent(true, true);
                         }
+                    }
+                }
+                const shower = sap.ui.getCore().byId(this.getId() + "_shower");
+                if (shower instanceof sap.m.Button) {
+                    shower.setVisible(splitter instanceof sap.ui.layout.form.SimpleForm && splitter.getContent().length > 0);
+                }
+                if (!splitter) {
+                    const split = sap.ui.getCore().byId(this.getId() + "_contentSplit");
+                    if (split instanceof sap.ui.layout.DynamicSideContent) {
+                        split.setShowSideContent(false, false);
                     }
                 }
                 // 触发事件

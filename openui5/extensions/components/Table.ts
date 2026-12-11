@@ -843,6 +843,7 @@ namespace sap {
                  * @param value 数据信息
                  */
                 setDataInfo(this: DataTable, value: { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo): DataTable {
+                    repositories.latestRequest(this);
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -904,6 +905,7 @@ namespace sap {
                     return this;
                 },
                 updatePropertyColumns(this: DataTable, boInfo?: shell.bo.IBizObjectInfo): void {
+                    const isCurrent = repositories.latestRequest(this);
                     if (ibas.objects.isNull(boInfo)) {
                         let dataInfo: any = this.getDataInfo();
                         if (typeof dataInfo === "string") {
@@ -916,7 +918,7 @@ namespace sap {
                                 name: ibas.objects.nameOf(dataInfo)
                             };
                         }
-                        if (typeof dataInfo === "object") {
+                        if (dataInfo && typeof dataInfo === "object") {
                             if (dataInfo.properties instanceof Array) {
                                 this.updatePropertyColumns(dataInfo);
                             } else {
@@ -927,6 +929,9 @@ namespace sap {
                                     boCode: ibas.config.applyVariables(info.code),
                                     boName: info.name,
                                     onCompleted: (opRslt) => {
+                                        if (!isCurrent()) {
+                                            return;
+                                        }
                                         if (opRslt.resultCode !== 0) {
                                             ibas.logger.log(new Error(opRslt.message));
                                         } else if (opRslt.resultObjects.length > 0) {
@@ -964,10 +969,13 @@ namespace sap {
                 if (!boInfo || !(boInfo.properties instanceof Array)) {
                     return;
                 }
+                const propertyFilter = this.getPropertyFilter();
+                const generated = factories.regenerateProperties(this);
                 // 只读列表（遍历列，存在输入框则非只读）
                 let readonly: boolean = true;
                 // 补充列绑定属性信息
                 let ptyColumnMap: Map<shell.bo.IBizPropertyInfo, ui.table.Column | ui.table.Column[]> = new Map<any, any>();
+                const matchedColumns = new Set<ui.table.Column>();
                 for (let column of this.getColumns()) {
                     let template: sap.ui.core.Control | string = column.getTemplate();
                     if (readonly && template instanceof sap.m.InputBase) {
@@ -988,6 +996,7 @@ namespace sap {
                         if (ibas.objects.isNull(property)) {
                             continue;
                         }
+                        matchedColumns.add(column);
                         if (column instanceof DataColumn) {
                             column.setPropertyInfo(property);
                         }
@@ -1009,7 +1018,7 @@ namespace sap {
                     if (ibas.objects.isNull(property.authorised)) {
                         continue;
                     }
-                    if (property.authorised === ibas.emAuthoriseType.NONE) {
+                    if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
                         continue;
                     }
                     if (ptyColumnMap.has(property)) {
@@ -1100,7 +1109,7 @@ namespace sap {
                                   }
                         )
                     });
-                    ptyColumnMap.set(property, column);
+                    ptyColumnMap.set(property, generated(column));
                 }
                 // 补充列功能
                 for (let property of ptyColumnMap.keys()) {
@@ -1173,16 +1182,10 @@ namespace sap {
                 let oColumn: ibas.IList<ui.table.Column> = ibas.arrays.create(this.getColumns());
                 for (let i: number = 0; i < oColumn.length; i++) {
                     let column: any = oColumn[i];
-                    let property: { position: number } = null;
-                    if (column instanceof DataColumn) {
-                        property = column.getPropertyInfo();
+                    if (matchedColumns.has(column)) {
+                        continue;
                     }
-                    if (ibas.objects.isNull(property)) {
-                        property = {
-                            position: i
-                        };
-                        ptyColumnMap.set(<any>property, column);
-                    }
+                    ptyColumnMap.set(<any>{ position: i }, column);
                 }
                 for (let item of oColumn.reverse()) {
                     this.removeColumn(item);
@@ -1240,6 +1243,8 @@ namespace sap {
                             value: sValue
                         });
                         if (bExecuteDefault) {
+                            const isCurrent = repositories.latestRequest(oTable);
+                            const binding = oTable.getBinding("rows");
                             this.setProperty("filtered", !!sValue, true);
                             this.setProperty("filterValue", sValue, true);
 
@@ -1312,6 +1317,10 @@ namespace sap {
                                 ibas.queues.execute(
                                     ibas.arrays.create(asyncFilters.keys()),
                                     (oFilter, next) => {
+                                        if (!isCurrent()) {
+                                            next();
+                                            return;
+                                        }
                                         let propertyInfo: shell.bo.IBizPropertyInfo = asyncFilters.get(oFilter);
                                         try {
                                             let linkedInfo: { property: string; criteria: ibas.ICriteria } = factories.properties.linkedObject(propertyInfo.linkedObject);
@@ -1341,6 +1350,9 @@ namespace sap {
                                         }
                                     },
                                     (error) => {
+                                        if (!isCurrent() || oTable.getBinding("rows") !== binding) {
+                                            return;
+                                        }
                                         if (!(error instanceof Error)) {
                                             for (let i: number = 0; i < aFilters.length; i++) {
                                                 let oFilter: sap.ui.model.Filter = aFilters[i];
@@ -1385,12 +1397,12 @@ namespace sap {
                                                 }
                                             }
                                         }
-                                        oTable.getBinding().filter(aFilters, sap.ui.model.FilterType.Control);
+                                        binding.filter(aFilters, sap.ui.model.FilterType.Control);
                                         this._updateIcons();
                                     }
                                 );
                             } else {
-                                oTable.getBinding().filter(aFilters, sap.ui.model.FilterType.Control);
+                                binding.filter(aFilters, sap.ui.model.FilterType.Control);
                                 this._updateIcons();
                             }
                         }
@@ -1543,6 +1555,7 @@ namespace sap {
                  * @param value 数据信息
                  */
                 setDataInfo(this: DataTreeTable, value: { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo): DataTreeTable {
+                    repositories.latestRequest(this);
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -1567,7 +1580,8 @@ namespace sap {
                     }
                     return this;
                 },
-                updatePropertyColumns(this: DataTable, boInfo: shell.bo.IBizObjectInfo): void {
+                updatePropertyColumns(this: DataTreeTable, boInfo: shell.bo.IBizObjectInfo): void {
+                    const isCurrent = repositories.latestRequest(this);
                     if (ibas.objects.isNull(boInfo)) {
                         let dataInfo: any = this.getDataInfo();
                         if (typeof dataInfo === "string") {
@@ -1580,7 +1594,7 @@ namespace sap {
                                 name: ibas.objects.nameOf(dataInfo)
                             };
                         }
-                        if (typeof dataInfo === "object") {
+                        if (dataInfo && typeof dataInfo === "object") {
                             if (dataInfo.properties instanceof Array) {
                                 this.updatePropertyColumns(dataInfo);
                             } else {
@@ -1591,9 +1605,12 @@ namespace sap {
                                     boCode: ibas.config.applyVariables(info.code),
                                     boName: info.name,
                                     onCompleted: (opRslt) => {
+                                        if (!isCurrent()) {
+                                            return;
+                                        }
                                         if (opRslt.resultCode !== 0) {
                                             ibas.logger.log(new Error(opRslt.message));
-                                        } else {
+                                        } else if (opRslt.resultObjects.length > 0) {
                                             this.updatePropertyColumns(opRslt.resultObjects.firstOrDefault());
                                             // 已加载数据，则重置
                                             let model: any = this.getModel();

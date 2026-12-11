@@ -35,12 +35,9 @@ namespace sap {
                 },
                 onAfterRendering(this: ObjectAttribute): void {
                     (<any>sap.m.ObjectAttribute.prototype).onAfterRendering.apply(this, arguments);
-                    if (this.getWrapping() === true) {
-                        if (!ibas.objects.isNull(document.getElementById(this.getId()))) {
-                            if (!ibas.objects.isNull((<any>document.getElementById(this.getId())).lastChild)) {
-                                (<any>(<any>document.getElementById(this.getId()).lastChild).style).cssText = "white-space: normal !important;";
-                            }
-                        }
+                    const text = document.getElementById(this.getId())?.lastElementChild;
+                    if (this.getWrapping() && text instanceof HTMLElement) {
+                        text.style.setProperty("white-space", "normal", "important");
                     }
                 },
                 /**
@@ -110,12 +107,11 @@ namespace sap {
                         /** 数据信息 */
                         dataInfo: { type: "any" },
                         /** 值描述条件 */
-                        describeCriteria: { type: "any" },
+                        describeCriteria: { type: "any" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取业务仓库实例
                  */
@@ -148,22 +144,27 @@ namespace sap {
                  */
                 setBindingValue(this: RepositoryObjectAttribute, value: string): RepositoryObjectAttribute {
                     if (this.getBindingValue() !== value) {
+                        repositories.latestRequest(this);
+                        this.destroyTooltip();
                         ObjectAttribute.prototype.setBindingValue.apply(this, arguments);
                         if (!ibas.strings.isEmpty(value)) {
-                            let dataInfo: repository.IDataInfo = this.getDataInfo();
-                            if (ibas.objects.isNull(dataInfo)) {
-                                return this;
-                            }
                             this.describeValue(value);
                         }
                     }
                     return this;
                 },
                 describeValue(this: RepositoryObjectAttribute, value: string): void {
+                    const isCurrent = repositories.latestRequest(this);
+                    const bindingKey = String(value);
+                    const boRepository = this.getRepository();
                     let criteria: ibas.ICriteria;
-                    let dataInfo: repository.IDataInfo = this.getDataInfo();
-                    if (this.getDescribeCriteria() instanceof Function) {
-                        criteria = this.getDescribeCriteria()(value);
+                    const dataInfo = this.getDataInfo();
+                    if (!dataInfo) {
+                        return;
+                    }
+                    const describeCriteria = this.getDescribeCriteria();
+                    if (describeCriteria instanceof Function) {
+                        criteria = describeCriteria(value);
                     }
                     if (!(criteria instanceof ibas.Criteria)) {
                         criteria = new ibas.Criteria();
@@ -175,41 +176,48 @@ namespace sap {
                             let condition: ibas.ICondition = criteria.conditions.create();
                             condition.alias = dataInfo.key;
                             condition.value = item;
-                            if (criteria.conditions.length > 0) {
+                            if (criteria.conditions.length > 1) {
                                 condition.relationship = ibas.emConditionRelationship.OR;
                             }
                         }
                     }
-                    repository.batchFetch(this.getRepository(), this.getDataInfo(), criteria,
-                        (values) => {
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                keyBudilder.map(null, "");
-                                keyBudilder.map(undefined, "");
-                                let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                textBudilder.map(null, "");
-                                textBudilder.map(undefined, "");
-                                for (let item of values) {
-                                    if (keyBudilder.length > 0) {
-                                        keyBudilder.append(ibas.DATA_SEPARATOR);
-                                    }
-                                    if (textBudilder.length > 0) {
-                                        textBudilder.append(ibas.DATA_SEPARATOR);
-                                        textBudilder.append(" ");
-                                    }
-                                    keyBudilder.append(item.key);
-                                    textBudilder.append(item.text);
-                                }
-                                // tslint:disable-next-line: triple-equals
-                                if (value === this.getProperty("bindingValue") || value == this.getProperty("bindingValue")) {
-                                    this.setText(textBudilder.toString());
-                                    this.setTooltip(ibas.strings.format("{0} - {1}", keyBudilder.toString(), textBudilder.toString()));
-                                }
-                            }
+                    if (criteria.conditions.length === 0) {
+                        return;
+                    }
+                    repository.batchFetch(boRepository, dataInfo, criteria, (values) => {
+                        if (
+                            !isCurrent() ||
+                            this.getBindingValue() !== bindingKey ||
+                            this.getRepository() !== boRepository ||
+                            this.getDataInfo() !== dataInfo ||
+                            this.getDescribeCriteria() !== describeCriteria
+                        ) {
+                            return;
                         }
-                    );
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                            keyBudilder.map(null, "");
+                            keyBudilder.map(undefined, "");
+                            let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                            textBudilder.map(null, "");
+                            textBudilder.map(undefined, "");
+                            for (let item of values) {
+                                if (keyBudilder.length > 0) {
+                                    keyBudilder.append(ibas.DATA_SEPARATOR);
+                                }
+                                if (textBudilder.length > 0) {
+                                    textBudilder.append(ibas.DATA_SEPARATOR);
+                                    textBudilder.append(" ");
+                                }
+                                keyBudilder.append(item.key);
+                                textBudilder.append(item.text);
+                            }
+                            this.setText(textBudilder.toString());
+                            this.setTooltip(ibas.strings.format("{0} - {1}", keyBudilder.toString(), textBudilder.toString()));
+                        }
+                    });
                 },
                 applySettings(this: RepositoryObjectAttribute, mSettings: any, oScope?: any): RepositoryObjectAttribute {
                     if (mSettings?.dataInfo?.type) {
@@ -249,23 +257,22 @@ namespace sap {
                         /** 对象数据信息 */
                         dataInfo: { type: "any" },
                         /** 属性名称 */
-                        propertyName: { type: "string" },
+                        propertyName: { type: "string" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: PropertyObjectAttribute): { code: string, name?: string } | string {
+                getDataInfo(this: PropertyObjectAttribute): { code: string; name?: string } | string {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: PropertyObjectAttribute, value: { code: string, name?: string } | string): PropertyObjectAttribute {
+                setDataInfo(this: PropertyObjectAttribute, value: { code: string; name?: string } | string): PropertyObjectAttribute {
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -287,20 +294,22 @@ namespace sap {
                  */
                 setBindingValue(this: PropertyObjectAttribute, value: string): PropertyObjectAttribute {
                     if (this.getBindingValue() !== value) {
+                        repositories.latestRequest(this);
                         ObjectAttribute.prototype.setBindingValue.apply(this, arguments);
+                        this.setTooltip(ibas.strings.isEmpty(value) ? "" : String(value));
                         if (ibas.strings.isEmpty(value)) {
                             return this;
                         }
-                        let boInfo: { code: string, name?: string } | string | Function = this.getDataInfo();
+                        let boInfo: { code: string; name?: string } | string | Function = this.getDataInfo();
                         if (typeof boInfo === "string") {
                             boInfo = {
                                 code: boInfo,
-                                name: undefined,
+                                name: undefined
                             };
                         } else if (typeof boInfo === "function") {
                             boInfo = {
-                                code: ibas.objects.typeOf(boInfo).BUSINESS_OBJECT_CODE,
-                                name: undefined,
+                                code: ibas.businessobjects.code(boInfo),
+                                name: undefined
                             };
                         }
                         if (!boInfo || !boInfo.code) {
@@ -321,6 +330,7 @@ namespace sap {
                     }
                 },
                 describeValue(this: PropertyObjectAttribute, value: string): void {
+                    const isCurrent = repositories.latestRequest(this);
                     let boInfo: any = this.getDataInfo();
                     let propertyName: string = this.getPropertyName();
                     let boRepository: shell.bo.IBORepositoryShell = ibas.boFactory.create(shell.bo.BO_REPOSITORY_SHELL);
@@ -329,6 +339,9 @@ namespace sap {
                         boCode: ibas.config.applyVariables(boInfo.code),
                         boName: boInfo.name,
                         onCompleted: (opRslt) => {
+                            if (!isCurrent() || this.getBindingValue() !== value) {
+                                return;
+                            }
                             try {
                                 if (opRslt.resultCode !== 0) {
                                     throw new Error(opRslt.message);
@@ -344,44 +357,10 @@ namespace sap {
                                     }
                                     for (let property of data.properties) {
                                         if (ibas.strings.equalsIgnoreCase(propertyName, property.name)) {
-                                            let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                            keyBudilder.map(null, "");
-                                            keyBudilder.map(undefined, "");
-                                            let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                            textBudilder.map(null, "");
-                                            textBudilder.map(undefined, "");
-                                            if (property.values instanceof Array) {
-                                                for (let item of property.values) {
-                                                    if (ibas.strings.equals(item.value, value)) {
-                                                        keyBudilder.append(item.value);
-                                                        textBudilder.append(item.description);
-                                                        break;
-                                                    } else if (value.startsWith(item.value + ",")
-                                                        || value.indexOf("," + item.value + ",") > 0
-                                                        || value.endsWith("," + item.value)) {
-                                                        if (keyBudilder.length > 0) {
-                                                            keyBudilder.append(ibas.DATA_SEPARATOR);
-                                                        }
-                                                        if (textBudilder.length > 0) {
-                                                            textBudilder.append(ibas.DATA_SEPARATOR);
-                                                            textBudilder.append(" ");
-                                                        }
-                                                        keyBudilder.append(item.value);
-                                                        textBudilder.append(item.description);
-                                                        continue;
-                                                    }
-                                                }
-                                            }
-                                            // tslint:disable-next-line: triple-equals
-                                            if (value === this.getProperty("bindingValue") || value == this.getProperty("bindingValue")) {
-                                                if (textBudilder.length > 0) {
-                                                    this.setText(textBudilder.toString());
-                                                    this.setTooltip(ibas.strings.format("{0} - {1}", keyBudilder.toString(), textBudilder.toString()));
-                                                } else {
-                                                    this.setText(value);
-                                                    this.setTooltip(value);
-                                                }
-                                            } break;
+                                            const text = repositories.propertyDescriptions(value, property.values).join(ibas.DATA_SEPARATOR + " ");
+                                            this.setText(text);
+                                            this.setTooltip(text === value ? value : ibas.strings.format("{0} - {1}", value, text));
+                                            return;
                                         }
                                     }
                                     return;
@@ -391,7 +370,6 @@ namespace sap {
                             }
                         }
                     });
-
                 }
             });
             /**

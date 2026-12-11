@@ -30,58 +30,47 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 分隔符 */
-                        separator: { type: "string", defaultValue: "," },
+                        separator: { type: "string", defaultValue: "," }
                     },
                     events: {
-                        "deleteToken": {
-                            parameters: {
-                            }
+                        deleteToken: {
+                            parameters: {}
                         }
-                    },
+                    }
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 加载业务对象集合
                  * @param selecteds 业务对象KeyText集合
                  */
                 loadTokens(items: ibas.KeyText[]): void {
-                    this.removeAllTokens();
+                    this.destroyTokens();
                     if (items instanceof Array) {
                         let that: any = this;
                         for (let item of items) {
                             if (!(item instanceof ibas.KeyText)) {
                                 continue;
                             }
-                            this.addToken(new sap.m.Token("", {
-                                key: item.key,
-                                text: item.text,
-                                deselect: function (): void {
-                                    that.setBindingValue(that.getBindingValue());
-                                },
-                                delete: function (event: sap.ui.base.Event): void {
-                                    let token: any = event.getSource();
-                                    if (token instanceof sap.m.Token) {
-                                        let tokens: string[] = that.getBindingValue().split(that.getSeparator());
-                                        let separator: string = that.getSeparator();
-                                        let key: string = token.getKey();
-                                        let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                                        builder.map(undefined, "");
-                                        builder.map(null, "");
-                                        for (let item of tokens) {
-                                            if (item === key) {
-                                                continue;
-                                            }
-                                            if (builder.length > 0) {
-                                                builder.append(separator);
-                                            }
-                                            builder.append(item);
+                            this.addToken(
+                                new sap.m.Token("", {
+                                    key: item.key,
+                                    text: item.text,
+                                    deselect: function (): void {
+                                        that.setBindingValue(that.getBindingValue());
+                                    },
+                                    delete: function (event: sap.ui.base.Event): void {
+                                        const token = event.getSource();
+                                        if (!(token instanceof sap.m.Token)) {
+                                            return;
                                         }
-                                        that.setBindingValue(builder.toString());
+                                        const separator = that.getSeparator();
+                                        const key = token.getKey();
+                                        const tokens: string[] = (that.getBindingValue() ?? "").split(separator);
+                                        that.setBindingValue(tokens.filter((value) => value && value !== key).join(separator));
                                         that.fireDeleteToken();
                                     }
-                                }
-                            }));
+                                })
+                            );
                         }
                     }
                 },
@@ -96,10 +85,10 @@ namespace sap {
                         }
                         this.loadTokens(values);
                     } else {
-                        this.removeAllTokens();
+                        this.destroyTokens();
                     }
                     this.setProperty("bindingValue", value);
-                },
+                }
             });
         }
     }

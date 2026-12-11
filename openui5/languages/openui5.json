@@ -23,6 +23,8 @@
     "openui5_currency_no_base_currency": "No base currency provided",
     "openui5_currency_no_currency": "No currency selected",
     "openui5_currency_no_date": "No date provided",
+    "openui5_currency_no_rate": "No exchange rate found for {0} on {1}",
+    "openui5_currency_rate_timeout": "Exchange rate lookup timed out",
     "openui5_currency_rate": "{0}/{1} = {2}",
     "openui5_currency_rate_full": "{0}, {1}, {2}",
     "openui5_currency_rate_settting": "Fetching currency rates",

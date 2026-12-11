@@ -8,6 +8,16 @@
 namespace sap {
     export namespace extension {
         export namespace uxap {
+            const headerDelegates = new WeakMap<ObjectPageLayout, { header: sap.uxap.ObjectPageHeader; delegate: object }>();
+
+            function detachHeaderDelegate(layout: ObjectPageLayout): void {
+                const entry = headerDelegates.get(layout);
+                if (entry) {
+                    entry.header.removeEventDelegate(entry.delegate);
+                    headerDelegates.delete(layout);
+                }
+            }
+
             /**
              * 对象页
              */
@@ -33,41 +43,29 @@ namespace sap {
                 },
                 /** 设置头 */
                 setHeaderTitle(this: ObjectPageLayout, oHeaderTitle: sap.uxap.IHeaderTitle): ObjectPageLayout {
+                    detachHeaderDelegate(this);
                     sap.uxap.ObjectPageLayout.prototype.setHeaderTitle.apply(this, arguments);
                     if (oHeaderTitle instanceof sap.uxap.ObjectPageHeader) {
                         if (oHeaderTitle.getNavigationBar() instanceof sap.ui.core.Control) {
                             oHeaderTitle.getNavigationBar().addStyleClass("sapMTBStandard");
                         }
                         if (oHeaderTitle.hasStyleClass("sapUiNoContentPadding")) {
-                            (<any>oHeaderTitle).onAfterRendering = function (): void {
-                                (<any>sap.uxap.ObjectPageHeader.prototype).onAfterRendering.apply(this, arguments);
-                                let dom: JQuery = this.$("identifierLine");
-                                if (dom) {
-                                    dom.css("padding-top", "0rem");
-                                    dom.css("padding-bottom", "0rem");
-                                }
-                                dom = this.$("identifierLineContainer");
-                                if (dom) {
-                                    dom.css("padding-top", "0.5rem");
-                                    dom.css("padding-bottom", "0.5rem");
-                                }
-                                dom = this.$("actions");
-                                if (dom) {
-                                    dom.css("padding-top", "0rem");
-                                    dom.css("padding-bottom", "0rem");
+                            const delegate = {
+                                onAfterRendering(): void {
+                                    (<any>oHeaderTitle).$("identifierLine").css({ paddingTop: "0rem", paddingBottom: "0rem" });
+                                    (<any>oHeaderTitle).$("identifierLineContainer").css({ paddingTop: "0.5rem", paddingBottom: "0.5rem" });
+                                    (<any>oHeaderTitle).$("actions").css({ paddingTop: "0rem", paddingBottom: "0rem" });
                                 }
                             };
+                            oHeaderTitle.addEventDelegate(delegate);
+                            headerDelegates.set(this, { header: oHeaderTitle, delegate });
                         }
                     }
                     return this;
                 },
-                /** 退出 */
                 exit(this: ObjectPageLayout): void {
-                    let model: any = this.getModel();
-                    if (model instanceof sap.extension.model.JSONModel) {
-                        model.destroy();
-                    }
-                    (<any>sap.uxap.ObjectPageLayout.prototype).exit.apply(this, arguments);
+                    detachHeaderDelegate(this);
+                    (<any>sap.uxap.ObjectPageLayout.prototype).exit?.apply(this, arguments);
                 }
             });
             /**
@@ -105,7 +103,8 @@ namespace sap {
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: DataObjectPageLayout, value: { code: string, name?: string } | string | Function | shell.bo.IBizObjectInfo): DataObjectPageLayout {
+                setDataInfo(this: DataObjectPageLayout, value: { code: string; name?: string } | string | Function | shell.bo.IBizObjectInfo): DataObjectPageLayout {
+                    repositories.latestRequest(this);
                     return this.setProperty("dataInfo", value);
                 },
                 /** 重构设置 */
@@ -121,6 +120,7 @@ namespace sap {
                     return this;
                 },
                 updatePropertyControls(this: DataObjectPageLayout, boInfo: shell.bo.IBizObjectInfo): void {
+                    const isCurrent = repositories.latestRequest(this);
                     if (ibas.objects.isNull(boInfo)) {
                         let dataInfo: any = this.getDataInfo();
                         if (typeof dataInfo === "string") {
@@ -145,6 +145,9 @@ namespace sap {
                                     boCode: ibas.config.applyVariables(info.code),
                                     boName: info.name,
                                     onCompleted: (opRslt) => {
+                                        if (!isCurrent()) {
+                                            return;
+                                        }
                                         if (opRslt.resultCode !== 0) {
                                             ibas.logger.log(new Error(opRslt.message));
                                         } else if (opRslt.resultObjects.length > 0) {
@@ -169,6 +172,8 @@ namespace sap {
                 if (!boInfo || !(boInfo.properties instanceof Array)) {
                     return;
                 }
+                const propertyFilter = this.getPropertyFilter();
+                const generated = factories.regenerateProperties(this);
                 // 查询未存在的属性
                 let properties: shell.bo.IBizPropertyInfo[] = Object.assign([], boInfo.properties);
                 let authorising: (control: sap.ui.core.Control) => void = (control) => {
@@ -265,21 +270,24 @@ namespace sap {
                 }
                 let section: sap.uxap.ObjectPageSubSection;
                 if (this.getUserFieldsMode() === "input") {
-                    let form: sap.ui.layout.form.SimpleForm = new sap.ui.layout.form.SimpleForm("", {
-                        editable: true,
-                        width: "auto",
-                    }).addStyleClass("sapUxAPObjectPageSubSectionAlignContent");
-                    for (let property of properties.filter(c => !ibas.objects.isNull(c)).sort((a, b) => a.position - b.position)) {
+                    let form: sap.ui.layout.form.SimpleForm;
+                    const createForm = (): sap.ui.layout.form.SimpleForm =>
+                        new sap.ui.layout.form.SimpleForm("", {
+                            editable: true,
+                            width: "auto"
+                        }).addStyleClass("sapUxAPObjectPageSubSectionAlignContent");
+                    for (let property of properties.filter((c) => !ibas.objects.isNull(c)).sort((a, b) => a.position - b.position)) {
                         if (ibas.objects.isNull(property)) {
                             continue;
                         }
                         if (ibas.objects.isNull(property.authorised)) {
                             continue;
                         }
-                        if (property.authorised === ibas.emAuthoriseType.NONE) {
+                        if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
                             continue;
                         }
                         if (ibas.objects.isNull(section)) {
+                            form = createForm();
                             section = new sap.uxap.ObjectPageSubSection(this.getId() + "_extendSection", {
                                 blocks: [
                                     form
@@ -293,21 +301,24 @@ namespace sap {
                         form.addContent(factories.newComponent(property, "Input"));
                     }
                 } else if (this.getUserFieldsMode() === "text") {
-                    let form: sap.ui.layout.form.SimpleForm = new sap.ui.layout.form.SimpleForm("", {
-                        editable: false,
-                        width: "auto",
-                    }).addStyleClass("sapUxAPObjectPageSubSectionAlignContent");
-                    for (let property of properties.filter(c => !ibas.objects.isNull(c)).sort((a, b) => a.position - b.position)) {
+                    let form: sap.ui.layout.form.SimpleForm;
+                    const createForm = (): sap.ui.layout.form.SimpleForm =>
+                        new sap.ui.layout.form.SimpleForm("", {
+                            editable: false,
+                            width: "auto"
+                        }).addStyleClass("sapUxAPObjectPageSubSectionAlignContent");
+                    for (let property of properties.filter((c) => !ibas.objects.isNull(c)).sort((a, b) => a.position - b.position)) {
                         if (ibas.objects.isNull(property)) {
                             continue;
                         }
                         if (ibas.objects.isNull(property.authorised)) {
                             continue;
                         }
-                        if (property.authorised === ibas.emAuthoriseType.NONE) {
+                        if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
                             continue;
                         }
                         if (ibas.objects.isNull(section)) {
+                            form = createForm();
                             section = new sap.uxap.ObjectPageSubSection(this.getId() + "_extendSection", {
                                 blocks: [
                                     form
@@ -328,7 +339,7 @@ namespace sap {
                         if (ibas.objects.isNull(property.authorised)) {
                             continue;
                         }
-                        if (property.authorised === ibas.emAuthoriseType.NONE) {
+                        if (property.authorised === ibas.emAuthoriseType.NONE || propertyFilter?.call(this, property) === false) {
                             continue;
                         }
                         if (ibas.objects.isNull(section)) {
@@ -350,14 +361,16 @@ namespace sap {
                 if (!ibas.objects.isNull(section)) {
                     if (this.getSections()[0]?.getShowTitle() === false && this.getSections().length === 1) {
                         // 不显示标题时，且仅唯一区，则作为子区加入
-                        this.getSections()[0].addSubSection(section);
+                        this.getSections()[0].addSubSection(generated(section));
                     } else {
-                        this.addSection(new sap.uxap.ObjectPageSection("", {
-                            title: ibas.i18n.prop("openui5_bo_extend_properties"),
-                            subSections: [
-                                section
-                            ]
-                        }));
+                        this.addSection(
+                            generated(
+                                new sap.uxap.ObjectPageSection("", {
+                                    title: ibas.i18n.prop("openui5_bo_extend_properties"),
+                                    subSections: [section]
+                                })
+                            )
+                        );
                     }
                 }
                 // 触发事件
