@@ -47,6 +47,7 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: DatePicker, value: any): DatePicker {
+                    repositories.latestRequest(this);
                     if (value instanceof Date) {
                         sap.m.DatePicker.prototype.setDateValue.apply(this, arguments);
                     } else {
@@ -68,10 +69,14 @@ namespace sap {
                     this.attachChange(undefined, function (event: sap.ui.base.Event): void {
                         let source: any = event.getSource();
                         if (source instanceof DatePicker) {
+                            const isCurrent = repositories.latestRequest(source);
                             // 改变值不是有效日期
                             if (event.getParameter("valid") === false) {
                                 let value: any = event.getParameter("value");
                                 setTimeout(() => {
+                                    if (!isCurrent()) {
+                                        return;
+                                    }
                                     if (ibas.strings.isEmpty(value)) {
                                         source.setDateValue(null);
                                     } else {

@@ -9,6 +9,51 @@ namespace sap {
     export namespace extension {
         export namespace model {
             export const DATA_ROWS: string = "rows";
+            const modelListeners = new WeakMap<JSONModel, Map<ibas.Bindable, ibas.IPropertyChangedListener>>();
+
+            function weakRefresh(reference: { deref(): JSONModel | undefined }): () => void {
+                return () => (<any>reference.deref())?.fireAutoRefresh();
+            }
+
+            function bindableData(data: any): Set<ibas.Bindable> {
+                const bindables = new Set<ibas.Bindable>();
+                const add = (value: any): void => {
+                    if (value instanceof ibas.Bindable) {
+                        bindables.add(value);
+                    }
+                };
+                if (data instanceof ibas.Bindable) {
+                    add(data);
+                } else if (Array.isArray(data)) {
+                    data.forEach(add);
+                } else if (data && typeof data === "object") {
+                    for (const key of Object.keys(data)) {
+                        const value = data[key];
+                        if (Array.isArray(value)) {
+                            value.forEach(add);
+                        } else {
+                            add(value);
+                        }
+                    }
+                }
+                return bindables;
+            }
+
+            function syncModelListeners(model: JSONModel, register: (data: ibas.Bindable) => void): void {
+                const bindables = bindableData(model.getData());
+                const listeners = modelListeners.get(model);
+                if (listeners) {
+                    for (const [data, listener] of listeners) {
+                        if (!bindables.has(data)) {
+                            data.removeListener(listener);
+                            listeners.delete(data);
+                        }
+                    }
+                }
+                for (const data of bindables) {
+                    register(data);
+                }
+            }
             /**
              * json模型
              */
@@ -36,32 +81,8 @@ namespace sap {
                  * 设置数据
                  */
                 setData(this: JSONModel, oData: any, bMerge?: boolean): void {
-                    if (oData instanceof ibas.Bindable) {
-                        this.registerPropertyChanged(oData);
-                    } else if (oData instanceof Array) {
-                        for (let value of oData) {
-                            if (value instanceof ibas.Bindable) {
-                                this.registerPropertyChanged(value);
-                            }
-                        }
-                    } else if (oData instanceof Object) {
-                        for (let item in oData) {
-                            if (!item) {
-                                continue;
-                            }
-                            let values: any = oData[item];
-                            if (values instanceof ibas.Bindable) {
-                                this.registerPropertyChanged(values);
-                            } else if (values instanceof Array) {
-                                for (let value of values) {
-                                    if (value instanceof ibas.Bindable) {
-                                        this.registerPropertyChanged(value);
-                                    }
-                                }
-                            }
-                        }
-                    }
                     sap.ui.model.json.JSONModel.prototype.setData.apply(this, arguments);
+                    syncModelListeners(this, (data) => this.registerPropertyChanged(data));
                 },
                 /**
                  * 获取数据
@@ -85,10 +106,10 @@ namespace sap {
                     if (ibas.strings.isEmpty(path)) {
                         // 空路径，默认使用row
                         if (!(sData instanceof Array)) {
-                            sData = sData[DATA_ROWS];
+                            sData = sData?.[DATA_ROWS];
                         }
                     } else if (!ibas.strings.equals("/", path)) {
-                        sData = sData[path];
+                        sData = sData?.[path];
                     }
                     if (sData === oData) {
                         this.refresh(true);
@@ -127,7 +148,7 @@ namespace sap {
                     let sData: any = this.getData();
                     if (sData instanceof Array) {
                         return sData.length;
-                    } else if (sData[DATA_ROWS] instanceof Array) {
+                    } else if (sData?.[DATA_ROWS] instanceof Array) {
                         return sData[DATA_ROWS].length;
                     } else if (!ibas.objects.isNull(sData)) {
                         return 1;
@@ -136,44 +157,33 @@ namespace sap {
                 },
                 /** 退出 */
                 destroy(this: JSONModel): void {
-                    let data: any = this.getData();
-                    if (data instanceof ibas.Bindable) {
-                        data.removeListener(this.getId());
-                    } else if (data instanceof Array) {
-                        for (let item of data) {
-                            if (item instanceof ibas.Bindable) {
-                                item.removeListener(this.getId());
-                            }
+                    const listeners = modelListeners.get(this);
+                    if (listeners) {
+                        for (const [data, listener] of listeners) {
+                            data.removeListener(listener);
                         }
-                    } else if (data instanceof Object) {
-                        for (let item in data) {
-                            if (!item) {
-                                continue;
-                            }
-                            let values: any = data[item];
-                            if (values instanceof ibas.Bindable) {
-                                values.removeListener(this.getId());
-                            } else if (values instanceof Array) {
-                                for (let value of values) {
-                                    if (value instanceof ibas.Bindable) {
-                                        value.removeListener(this.getId());
-                                    }
-                                }
-                            }
-                        }
+                        modelListeners.delete(this);
                     }
                     sap.ui.model.json.JSONModel.prototype.destroy.apply(this, arguments);
                 },
-                registerPropertyChanged(data: ibas.Bindable): void {
-                    if (ibas.objects.isNull(data)) {
+                registerPropertyChanged(this: JSONModel, data: ibas.Bindable): void {
+                    if (!data) {
                         return;
                     }
-                    data.registerListener({
-                        id: this.getId(),
-                        propertyChanged: () => {
-                            this.fireAutoRefresh();
-                        }
-                    });
+                    let listeners = modelListeners.get(this);
+                    if (!listeners) {
+                        listeners = new Map();
+                        modelListeners.set(this, listeners);
+                    }
+                    if (!listeners.has(data)) {
+                        const WeakModelReference = (globalThis as any).WeakRef;
+                        const listener: ibas.IPropertyChangedListener = {
+                            id: this.getId(),
+                            propertyChanged: typeof WeakModelReference === "function" ? weakRefresh(new WeakModelReference(this)) : () => this.fireAutoRefresh()
+                        };
+                        data.registerListener(listener);
+                        listeners.set(data, listener);
+                    }
                 }
             });
         }

@@ -91,6 +91,7 @@ namespace sap {
                     return this;
                 },
                 exit(this: MessageStrip): void {
+                    clearTimeout(CLOSE_HANDER.get(this));
                     CLOSE_HANDER.delete(this);
                     (<any>sap.m.MessageStrip.prototype).exit.apply(this, arguments);
                 }

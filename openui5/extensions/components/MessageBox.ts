@@ -30,48 +30,16 @@ namespace sap {
                     initialFocus?: ibas.emMessageAction;
                 }
                 export function error(vMessage: string, mOptions?: IMessageBoxOptions): void {
-                    if (ibas.objects.isNull(mOptions)) {
-                        mOptions = {
-                            type: ibas.emMessageType.ERROR,
-                        };
-                    }
-                    if (mOptions.type !== ibas.emMessageType.ERROR) {
-                        mOptions.type = ibas.emMessageType.ERROR;
-                    }
-                    show(vMessage, mOptions);
+                    show(vMessage, { ...mOptions, type: ibas.emMessageType.ERROR });
                 }
                 export function information(vMessage: string, mOptions?: IMessageBoxOptions): void {
-                    if (ibas.objects.isNull(mOptions)) {
-                        mOptions = {
-                            type: ibas.emMessageType.INFORMATION,
-                        };
-                    }
-                    if (mOptions.type !== ibas.emMessageType.INFORMATION) {
-                        mOptions.type = ibas.emMessageType.INFORMATION;
-                    }
-                    show(vMessage, mOptions);
+                    show(vMessage, { ...mOptions, type: ibas.emMessageType.INFORMATION });
                 }
                 export function success(vMessage: string, mOptions?: IMessageBoxOptions): void {
-                    if (ibas.objects.isNull(mOptions)) {
-                        mOptions = {
-                            type: ibas.emMessageType.SUCCESS,
-                        };
-                    }
-                    if (mOptions.type !== ibas.emMessageType.SUCCESS) {
-                        mOptions.type = ibas.emMessageType.SUCCESS;
-                    }
-                    show(vMessage, mOptions);
+                    show(vMessage, { ...mOptions, type: ibas.emMessageType.SUCCESS });
                 }
                 export function warning(vMessage: string, mOptions?: IMessageBoxOptions): void {
-                    if (ibas.objects.isNull(mOptions)) {
-                        mOptions = {
-                            type: ibas.emMessageType.WARNING,
-                        };
-                    }
-                    if (mOptions.type !== ibas.emMessageType.WARNING) {
-                        mOptions.type = ibas.emMessageType.WARNING;
-                    }
-                    show(vMessage, mOptions);
+                    show(vMessage, { ...mOptions, type: ibas.emMessageType.WARNING });
                 }
                 export function show(vMessage: string, mOptions?: IMessageBoxOptions): void {
                     if (ibas.objects.isNull(mOptions)) {
@@ -103,58 +71,55 @@ namespace sap {
                             });
                         }
                     }
-                    if (mOptions.latencyTime > 0) {
-                        // 超时后自动选择
-                        mOptions.id = ibas.strings.format("msgbox-{0}", ibas.dates.now().getTime());
-                        if (!mOptions.initialFocus) {
-                            mOptions.initialFocus = mOptions.actions[0];
+                    const actions = mOptions.actions?.length ? mOptions.actions : [ibas.emMessageAction.OK];
+                    const initialFocus = actions.indexOf(mOptions.initialFocus) >= 0 ? mOptions.initialFocus : actions[0];
+                    const actionIndex = actions.indexOf(initialFocus);
+                    const autoSelect = mOptions.latencyTime > 0;
+                    const id = mOptions.id ?? (autoSelect ? "msgbox-" + ibas.uuids.random() : undefined);
+                    let timeOut: number;
+                    let completed = false;
+                    let automaticAction: ibas.emMessageAction;
+                    const complete = (action: ibas.emMessageAction): void => {
+                        if (completed) {
+                            return;
                         }
-                    }
-                    // 普通显示
+                        completed = true;
+                        clearTimeout(timeOut);
+                        mOptions.onCompleted?.(action);
+                    };
                     sap.m.MessageBox.show(vMessage, {
-                        id: mOptions.id,
+                        id,
                         title: mOptions.title,
                         icon: toMessageBoxIcon(mOptions.type),
-                        actions: toMessageBoxAction(mOptions.actions),
+                        actions: toMessageBoxAction(actions),
                         details: mOptions.details,
-                        onClose(oAction: any): void {
-                            if (mOptions.timeOut > 0) {
-                                clearTimeout(mOptions.timeOut);
-                            }
-                            if (mOptions.onCompleted instanceof Function) {
-                                mOptions.onCompleted(toMessageAction(oAction));
-                            }
+                        initialFocus: mOptions.initialFocus != null || autoSelect ? toMessageBoxAction(initialFocus) : undefined,
+                        onClose(action: any): void {
+                            complete(automaticAction ?? toMessageAction(action));
                         }
                     });
-                    // 自动选择
-                    if (mOptions.id) {
-                        let footer: any = sap.ui.getCore().byId(ibas.strings.format("{0}-footer", mOptions.id));
-                        if (footer instanceof sap.m.Toolbar) {
-                            let button: any = footer.getContent()[mOptions.actions.indexOf(mOptions.initialFocus) + 1];
-                            if (button instanceof sap.m.Button) {
-                                let func: Function = function (): void {
-                                    mOptions.latencyTime--;
-                                    if (mOptions.latencyTime < 0) {
-                                        let element: any = sap.ui.getCore().byId(mOptions.id);
-                                        if (element instanceof sap.ui.core.Element) {
-                                            element.destroy();
-                                        }
-                                        if (mOptions.onCompleted instanceof Function) {
-                                            mOptions.onCompleted(mOptions.initialFocus);
-                                        }
-                                    } else {
-                                        let text: string = button.getText();
-                                        let index: number = text.lastIndexOf("(");
-                                        if (index > 0) {
-                                            text = text.substring(0, index);
-                                        }
-                                        button.setText(ibas.strings.format("{0} ({1})", text, mOptions.latencyTime));
-                                        mOptions.timeOut = setTimeout(func, 1000);
-                                    }
-                                };
-                                mOptions.timeOut = setTimeout(func, 1000);
-                            }
+                    if (autoSelect) {
+                        const dialog = sap.ui.getCore().byId(id);
+                        if (!(dialog instanceof sap.m.Dialog)) {
+                            return;
                         }
+                        const button: sap.m.Button = dialog.getButtons()[actionIndex];
+                        const label = button?.getText();
+                        const deadline = Date.now() + mOptions.latencyTime * 1000;
+                        const tick = (): void => {
+                            if (completed || dialog.isDestroyed()) {
+                                return;
+                            }
+                            const remaining = Math.ceil((deadline - Date.now()) / 1000);
+                            if (remaining <= 0) {
+                                automaticAction = initialFocus;
+                                dialog.close();
+                                return;
+                            }
+                            button?.setText(ibas.strings.format("{0} ({1})", label, remaining));
+                            timeOut = setTimeout(tick, 1000);
+                        };
+                        tick();
                     }
                 }
                 /** 转换消息类型值  */

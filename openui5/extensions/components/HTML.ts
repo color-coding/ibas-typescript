@@ -44,21 +44,28 @@ namespace sap {
                     if (ibas.objects.isNull(value) || value.length === 0) {
                         return "";
                     }
-                    let escapeHtml: (text: string) => string = (text: string): string => text
-                        .replace(/&/g, "&amp;")
-                        .replace(/</g, "&lt;")
-                        .replace(/>/g, "&gt;")
-                        .replace(/\"/g, "&quot;");
-                    let inline: (text: string) => string = (text: string): string => {
-                        text = text.replace(/`([^`]+)`/g, "<code>$1</code>");
-                        text = text.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-                        text = text.replace(/\*([^*]+)\*\*/g, "<em>$1</em>");
-                        return text.replace(/\[([^\]]+)\]\(([^)]+)\)/g,
-                            (match: string, label: string, url: string): string => {
-                                let safeUrl: string = /^(https?:|mailto:|\/|#)/i.test(url) ? url : "#";
-                                return ibas.strings.format("<a href=\"{0}\" target=\"_blank\">{1}</a>",
-                                    escapeHtml(safeUrl), label);
-                            });
+                    let escapeHtml: (text: string) => string = (text: string): string =>
+                        text.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/\"/g, "&quot;");
+                    const inline = (text: string): string => {
+                        const tokens = /`([^`]+)`|\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|\*([^*]+)\*/g;
+                        let output = "";
+                        let end = 0;
+                        let match: RegExpExecArray;
+                        while ((match = tokens.exec(text)) !== null) {
+                            output += escapeHtml(text.slice(end, match.index));
+                            if (match[1] !== undefined) {
+                                output += "<code>" + escapeHtml(match[1]) + "</code>";
+                            } else if (match[2] !== undefined) {
+                                const url = /^(https?:|mailto:|\/|#)/i.test(match[3]) ? match[3] : "#";
+                                output += '<a href="' + escapeHtml(url) + '" target="_blank" rel="noopener noreferrer">' + escapeHtml(match[2]) + "</a>";
+                            } else if (match[4] !== undefined) {
+                                output += "<strong>" + escapeHtml(match[4]) + "</strong>";
+                            } else {
+                                output += "<em>" + escapeHtml(match[5]) + "</em>";
+                            }
+                            end = match.index + match[0].length;
+                        }
+                        return output + escapeHtml(text.slice(end));
                     };
                     let lines: string[] = value.replace(/\r\n/g, "\n").split("\n");
                     let result: string[] = [];
@@ -96,8 +103,7 @@ namespace sap {
                                 listType = currentType;
                                 result.push(ibas.strings.format("<{0}>", listType));
                             }
-                            result.push(ibas.strings.format("<li>{0}</li>", inline(escapeHtml(
-                                (unordered || ordered)[1]))));
+                            result.push(ibas.strings.format("<li>{0}</li>", inline((unordered || ordered)[1])));
                             continue;
                         }
                         closeList();
@@ -107,10 +113,9 @@ namespace sap {
                         let heading: RegExpMatchArray = line.match(/^\s*(#{1,6})\s+(.+)$/);
                         if (heading) {
                             let level: number = heading[1].length;
-                            result.push(ibas.strings.format("<h{0}>{1}</h{0}>", level,
-                                inline(escapeHtml(heading[2]))));
+                            result.push(ibas.strings.format("<h{0}>{1}</h{0}>", level, inline(heading[2])));
                         } else {
-                            result.push(ibas.strings.format("<p>{0}</p>", inline(escapeHtml(line))));
+                            result.push(ibas.strings.format("<p>{0}</p>", inline(line)));
                         }
                     }
                     if (inCode) {
@@ -121,6 +126,34 @@ namespace sap {
                     return result.join("");
                 }
             });
+            const ownedFrameSources = new WeakMap<FrameHTML, { url: string; pdf: boolean }>();
+
+            function releaseFrameSource(control: FrameHTML): void {
+                const source = ownedFrameSources.get(control);
+                if (source) {
+                    URL.revokeObjectURL(source.url);
+                    ownedFrameSources.delete(control);
+                }
+            }
+
+            function renderFrame(control: FrameHTML, source: string): void {
+                let content = "";
+                if (source) {
+                    const iframe = document.createElement("iframe");
+                    iframe.id = control.getFrameId();
+                    iframe.width = control.getFrameWidth();
+                    iframe.height = control.getFrameHeight();
+                    iframe.style.border = "0";
+                    // HTML 打印仍需访问内嵌文档的 DOM。浏览器的 PDF 查看器需要单独处理。
+                    if (!ownedFrameSources.get(control)?.pdf) {
+                        iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
+                    }
+                    iframe.src = source;
+                    content = iframe.outerHTML;
+                }
+                (<any>HTML.prototype).setContent.call(control, content);
+            }
+
             /**
              * HTML
              */
@@ -149,54 +182,53 @@ namespace sap {
                  * @param value 值
                  */
                 setFrameSrc(this: FrameHTML, value: string | Blob): FrameHTML {
-                    let url: string = this.getFrameSrc();
-                    if (!ibas.strings.isEmpty(url)) {
-                        URL.revokeObjectURL(url);
-                    }
+                    let url = "";
                     if (value instanceof Blob) {
                         url = URL.createObjectURL(value);
+                        releaseFrameSource(this);
+                        ownedFrameSources.set(this, { url, pdf: value.type.toLowerCase() === "application/pdf" });
                     } else {
-                        url = value;
+                        if (typeof value === "string" && value.trim()) {
+                            try {
+                                const parsed = new URL(value, document.baseURI);
+                                if (parsed.protocol === "https:" || parsed.protocol === "http:" || (parsed.protocol === "blob:" && parsed.origin === window.location.origin)) {
+                                    url = parsed.href;
+                                }
+                            } catch {
+                                // 无效地址清空预览。
+                            }
+                        }
+                        if (url === ownedFrameSources.get(this)?.url) {
+                            return this;
+                        }
+                        releaseFrameSource(this);
                     }
-                    if (!ibas.strings.isEmpty(url)) {
-                        let iframe: ibas.StringBuilder = new ibas.StringBuilder();
-                        iframe.append("<iframe");
-                        iframe.append(" id=\"");
-                        iframe.append(this.getFrameId());
-                        iframe.append("\"");
-                        iframe.append(" width=\"");
-                        iframe.append(this.getFrameWidth());
-                        iframe.append("\"");
-                        iframe.append(" height=\"");
-                        iframe.append(this.getFrameHeight());
-                        iframe.append("\"");
-                        iframe.append(" src=\"");
-                        iframe.append(url);
-                        iframe.append("\"");
-                        iframe.append(" frameborder=\"no\"");
-                        iframe.append(" border=\"0\"");
-                        // iframe.append(" scrolling=\"no\"");
-                        iframe.append(">");
-                        iframe.append("</iframe>");
-                        this.setContent(iframe.toString());
+                    this.setProperty("frameSrc", url, true);
+                    renderFrame(this, url);
+                    return this;
+                },
+                setFrameWidth(this: FrameHTML, value: string): FrameHTML {
+                    this.setProperty("frameWidth", value, true);
+                    if (this.getFrameSrc()) {
+                        renderFrame(this, this.getFrameSrc());
                     }
-                    this.setProperty("frameSrc", url);
+                    return this;
+                },
+                setFrameHeight(this: FrameHTML, value: string): FrameHTML {
+                    this.setProperty("frameHeight", value, true);
+                    if (this.getFrameSrc()) {
+                        renderFrame(this, this.getFrameSrc());
+                    }
                     return this;
                 },
                 setContent(this: FrameHTML, value: string): FrameHTML {
-                    let url: string = this.getFrameSrc();
-                    if (!ibas.strings.isEmpty(url)) {
-                        URL.revokeObjectURL(url);
-                    }
-                    return (<any>HTML.prototype).setContent.apply(this, arguments);
+                    releaseFrameSource(this);
+                    this.setProperty("frameSrc", "", true);
+                    return (<any>HTML.prototype).setContent.call(this, value);
                 },
-                /** 退出 */
                 exit(this: FrameHTML): void {
-                    let url: string = this.getFrameSrc();
-                    if (!ibas.strings.isEmpty(url)) {
-                        URL.revokeObjectURL(url);
-                    }
-                    (<any>HTML.prototype).exit.apply(this, arguments);
+                    releaseFrameSource(this);
+                    (<any>HTML.prototype).exit?.apply(this, arguments);
                 }
             });
         }

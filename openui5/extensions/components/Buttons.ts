@@ -109,7 +109,8 @@ namespace sap {
                     return this;
                 },
                 /** 渲染之后 */
-                onAfterRendering(): void {
+                onAfterRendering(this: EnumSegmentedButton): void {
+                    (<any>SegmentedButton.prototype).onAfterRendering?.apply(this, arguments);
                     if (this.getItems().length === 0) {
                         this.loadItems();
                     }
@@ -131,7 +132,7 @@ namespace sap {
                     (<any>sap.m.MenuButton.prototype).onBeforeRendering.apply(this, arguments);
                     if (this.getAutoHide() === true) {
                         let count: number = 0;
-                        for (let item of this.getMenu()?.getItems()) {
+                        for (const item of this.getMenu()?.getItems() ?? []) {
                             if (item.getVisible()) {
                                 count++;
                             }

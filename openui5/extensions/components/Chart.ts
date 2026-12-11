@@ -66,44 +66,29 @@ namespace sap {
                         mSettings.options = {};
                     }
                     // 启动响应式
-                    if (!mSettings?.options?.responsive) {
+                    if (mSettings.options.responsive == null) {
                         mSettings.options.responsive = true;
                     }
                     // 不保持宽高比
-                    if (!mSettings?.options?.maintainAspectRatio) {
+                    if (mSettings.options.maintainAspectRatio == null) {
                         mSettings.options.maintainAspectRatio = false;
                     }
                     if (!mSettings.options.layout) {
                         mSettings.options.layout = {};
                     }
                     // 四周留空
-                    if (!mSettings?.options?.layout?.padding) {
+                    if (mSettings.options.layout.padding == null) {
                         mSettings.options.layout.padding = 10;
                     }
-                    if (!mSettings?.plugins) {
-                        mSettings.plugins = [];
-                    }
-                    if (mSettings.plugins instanceof Array) {
-                        // 绘制完成事件
-                        let has: boolean = false;
-                        for (let item of mSettings.plugins) {
-                            if (item.afterDraw) {
-                                has = true;
+                    const renderComplete = {
+                        afterDraw: (): void => {
+                            if (!this.isDestroyed()) {
+                                this.fireRenderComplete({});
                             }
                         }
-                        if (has === false) {
-                            mSettings.plugins.push({
-                                afterDraw(this: Chart, chart: globalThis.Chart, options: any): void {
-                                    let id: string = chart.canvas.id.split("-canvas")[0];
-                                    let control: any = sap.ui.getCore().byId(id);
-                                    if (control instanceof Chart) {
-                                        control.fireRenderComplete({});
-                                    }
-                                }
-                            });
-                        }
-                    }
-                    core.Control.prototype.applySettings.apply(this, arguments);
+                    };
+                    mSettings.plugins = [...(Array.isArray(mSettings.plugins) ? mSettings.plugins : []), renderComplete];
+                    core.Control.prototype.applySettings.call(this, mSettings, oScope);
                     return this;
                 },
                 getCanvas(this: Chart): HTMLElement {
@@ -113,30 +98,28 @@ namespace sap {
                     return this[PROPERTY_CHART];
                 },
                 onAfterRendering(this: Chart): void {
-                    let chart: any = this.getChart();
-                    if (chart !== undefined && globalThis?.Chart !== undefined
-                        && chart instanceof globalThis.Chart) {
+                    const chart = this.getChart();
+                    if (chart && chart.canvas === this.getCanvas()) {
                         chart.update();
                     } else {
                         this.draw();
                     }
                 },
                 update(this: Chart, mode?: any): Chart {
-                    let chart: any = this.getChart();
-                    if (chart !== undefined && globalThis?.Chart !== undefined
-                        && chart instanceof globalThis.Chart) {
+                    const chart = this.getChart();
+                    if (chart && chart.canvas === this.getCanvas()) {
                         chart.update(mode);
                         return this;
-                    } else {
-                        this.draw();
                     }
+                    return this.draw();
                 },
                 draw(this: Chart): Chart {
-                    let chart: any = this.getChart();
-                    if (chart !== undefined && globalThis?.Chart !== undefined
-                        && chart instanceof globalThis.Chart) {
-                        chart.destroy();
-                        delete this[PROPERTY_CHART];
+                    const isCurrent = repositories.latestRequest(this);
+                    const canvas = this.getCanvas();
+                    this.getChart()?.destroy();
+                    delete this[PROPERTY_CHART];
+                    if (!canvas) {
+                        return this;
                     }
                     ibas.requires.create({
                         context: "_",
@@ -144,26 +127,24 @@ namespace sap {
                             chartjs: ["openui5/3rdparty/chartjs/index"]
                         }
                     })(["chartjs"], (Chart: any) => {
-                        let ctx: any = this.getCanvas();
-                        let chart: Chart = new Chart(ctx, {
+                        if (!isCurrent() || this.getCanvas() !== canvas) {
+                            return;
+                        }
+                        this[PROPERTY_CHART] = new Chart(canvas, {
                             type: this.getChartType(),
                             data: this.getData(),
                             options: this.getOptions(),
-                            plugins: this.getPlugins(),
+                            plugins: this.getPlugins()
                         });
-                        this[PROPERTY_CHART] = chart;
                     });
                     return this;
                 },
                 exit(this: Chart): void {
-                    // 释放图表
-                    let chart: any = this.getChart();
-                    if (chart instanceof globalThis.Chart) {
-                        chart.destroy();
-                    }
+                    repositories.latestRequest(this);
+                    this.getChart()?.destroy();
                     delete this[PROPERTY_CHART];
-                    (<any>core.Control.prototype).exit.apply(this, arguments);
-                },
+                    (<any>core.Control.prototype).exit?.apply(this, arguments);
+                }
             });
             /**
              * 饼图

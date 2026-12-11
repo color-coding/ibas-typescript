@@ -59,12 +59,11 @@ namespace sap {
                         /** 业务仓库 */
                         repository: { type: "any" },
                         /** 数据信息 */
-                        dataInfo: { type: "any" },
+                        dataInfo: { type: "any" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取业务仓库实例
                  */
@@ -97,7 +96,8 @@ namespace sap {
                  */
                 setBindingValue(this: RepositoryGenericTag, value: string): RepositoryGenericTag {
                     if (this.getBindingValue() !== value) {
-                        Text.prototype.setBindingValue.apply(this, arguments);
+                        const isCurrent = repositories.latestRequest(this);
+                        GenericTag.prototype.setBindingValue.apply(this, arguments);
                         if (!ibas.strings.isEmpty(value)) {
                             let dataInfo: repository.IDataInfo = this.getDataInfo();
                             if (ibas.objects.isNull(dataInfo)) {
@@ -116,36 +116,41 @@ namespace sap {
                                     condition.relationship = ibas.emConditionRelationship.OR;
                                 }
                             }
-                            repository.batchFetch(this.getRepository(), this.getDataInfo(), criteria,
-                                (values) => {
-                                    if (values instanceof Error) {
-                                        ibas.logger.log(values);
-                                    } else {
-                                        let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                        keyBudilder.map(null, "");
-                                        keyBudilder.map(undefined, "");
-                                        let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                        textBudilder.map(null, "");
-                                        textBudilder.map(undefined, "");
-                                        for (let item of values) {
-                                            if (keyBudilder.length > 0) {
-                                                keyBudilder.append(ibas.DATA_SEPARATOR);
-                                            }
-                                            if (textBudilder.length > 0) {
-                                                textBudilder.append(ibas.DATA_SEPARATOR);
-                                                textBudilder.append(" ");
-                                            }
-                                            keyBudilder.append(item.key);
-                                            textBudilder.append(item.text);
-                                        }
-                                        this.setText(textBudilder.toString());
-                                    }
+                            if (criteria.conditions.length === 0) {
+                                return this;
+                            }
+                            const boRepository = this.getRepository();
+                            repository.batchFetch(boRepository, dataInfo, criteria, (values) => {
+                                if (!isCurrent() || this.getRepository() !== boRepository || this.getDataInfo() !== dataInfo) {
+                                    return;
                                 }
-                            );
+                                if (values instanceof Error) {
+                                    ibas.logger.log(values);
+                                } else {
+                                    let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                                    keyBudilder.map(null, "");
+                                    keyBudilder.map(undefined, "");
+                                    let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
+                                    textBudilder.map(null, "");
+                                    textBudilder.map(undefined, "");
+                                    for (let item of values) {
+                                        if (keyBudilder.length > 0) {
+                                            keyBudilder.append(ibas.DATA_SEPARATOR);
+                                        }
+                                        if (textBudilder.length > 0) {
+                                            textBudilder.append(ibas.DATA_SEPARATOR);
+                                            textBudilder.append(" ");
+                                        }
+                                        keyBudilder.append(item.key);
+                                        textBudilder.append(item.text);
+                                    }
+                                    this.setText(textBudilder.toString());
+                                }
+                            });
                         }
                     }
                     return this;
-                },
+                }
             });
         }
     }

@@ -32,6 +32,7 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: CheckBox, value: boolean): CheckBox {
+                    repositories.latestRequest(this);
                     sap.m.CheckBox.prototype.setSelected.apply(this, arguments);
                     this.setProperty("bindingValue", value);
                     return this;
@@ -57,11 +58,10 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 选择时的提示 */
-                        tipsOnSelection: { type: "string" },
+                        tipsOnSelection: { type: "string" }
                     }
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 设置绑定值
                  * @param value 值
@@ -70,28 +70,21 @@ namespace sap {
                     if (ibas.strings.isEmpty(this.getTipsOnSelection())) {
                         return this.setBindingValue(value);
                     } else {
-                        MessageBox.show(
-                            ibas.i18n.prop(
-                                value === true ?
-                                    "openui5_do_action_continue" :
-                                    "openui5_undo_action_continue",
-                                this.getTipsOnSelection()),
-                            {
-                                type: ibas.emMessageType.WARNING,
-                                title: this.getText(),
-                                actions: [
-                                    ibas.emMessageAction.YES,
-                                    ibas.emMessageAction.NO,
-                                ],
-                                onCompleted: (action) => {
-                                    if (action === ibas.emMessageAction.YES) {
-                                        this.setBindingValue(value);
-                                    }
+                        const context = this.getBindingContext();
+                        const isCurrent = repositories.latestRequest(this);
+                        MessageBox.show(ibas.i18n.prop(value === true ? "openui5_do_action_continue" : "openui5_undo_action_continue", this.getTipsOnSelection()), {
+                            type: ibas.emMessageType.WARNING,
+                            title: this.getText(),
+                            actions: [ibas.emMessageAction.YES, ibas.emMessageAction.NO],
+                            onCompleted: (action) => {
+                                if (action === ibas.emMessageAction.YES && isCurrent() && this.getBindingContext() === context) {
+                                    this.setBindingValue(value);
                                 }
-                            });
+                            }
+                        });
                     }
                     return this;
-                },
+                }
             });
         }
     }

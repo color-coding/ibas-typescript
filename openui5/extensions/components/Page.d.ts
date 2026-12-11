@@ -47,6 +47,9 @@ declare namespace sap {
              * 数据页
              */
             class DataPage extends Page {
+                /** 过滤自动生成的字段。返回 false 时跳过该字段。 */
+                getPropertyFilter(): (property: shell.bo.IBizPropertyInfo) => boolean;
+                setPropertyFilter(value: (property: shell.bo.IBizPropertyInfo) => boolean): this;
                 /**
                  * 获取数据信息
                  */

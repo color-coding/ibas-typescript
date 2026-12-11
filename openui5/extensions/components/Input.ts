@@ -48,32 +48,30 @@ namespace sap {
                         /** 显示值链接钮 */
                         showValueLink: { type: "boolean", defaultValue: false },
                         /** 禁止浏览器自动填充 */
-                        disableAutofill: { type: "boolean", defaultValue: false },
+                        disableAutofill: { type: "boolean", defaultValue: false }
                     },
                     events: {
-                        "valueLinkRequest": {
+                        valueLinkRequest: {
                             parameters: {
                                 value: {
-                                    type: "string",
-                                },
+                                    type: "string"
+                                }
                             }
                         },
-                        "valuePaste": {
+                        valuePaste: {
                             parameters: {
                                 data: {
-                                    type: "any",
-                                },
+                                    type: "any"
+                                }
                             }
-                        },
+                        }
                     }
                 },
-                renderer: {
-                },
+                renderer: {},
                 onAfterRendering(this: Input): void {
                     (<any>sap.m.Input.prototype).onAfterRendering.apply(this, arguments);
                     const control: any = this;
-                    if (control.getDisableAutofill()
-                        && this.getType() === sap.m.InputType.Password) {
+                    if (control.getDisableAutofill() && this.getType() === sap.m.InputType.Password) {
                         const dom: HTMLElement = control.getDomRef();
                         const input: HTMLInputElement = dom?.querySelector("input") as HTMLInputElement;
                         if (input) {
@@ -193,7 +191,7 @@ namespace sap {
                 },
                 attachBrowserEvent(this: Input): Input {
                     // 重复注册则跳过
-                    if (ibas.arrays.create((<any>this).aBindParameters).contain(c => c.fnHandler === arguments[1])) {
+                    if (ibas.arrays.create((<any>this).aBindParameters).contain((c) => c.fnHandler === arguments[1])) {
                         return this;
                     }
                     return sap.m.Input.prototype.attachBrowserEvent.apply(this, arguments);
@@ -204,14 +202,15 @@ namespace sap {
                     this.attachBrowserEvent("keydown", InputClearSelection);
                     this.attachBrowserEvent("paste", InputPasteTriggerSuggest);
                 },
-                exit(this: Select): void {
+                exit(this: Input): void {
+                    factories.detachValueHelpTrigger(this);
                     this.detachBrowserEvent("keydown", InputClearSelection);
                     this.detachBrowserEvent("paste", InputPasteTriggerSuggest);
                     (<any>sap.m.Input.prototype).exit.apply(this, arguments);
                 },
                 onpaste(this: Input, oEvent: any): void {
-                    this.fireValuePaste({ data: (typeof oEvent.originalEvent === "string") ? oEvent.originalEvent : oEvent.originalEvent.clipboardData.getData("text") });
-                },
+                    this.fireValuePaste({ data: typeof oEvent.originalEvent === "string" ? oEvent.originalEvent : oEvent.originalEvent.clipboardData.getData("text") });
+                }
             });
             /**
              * 文本框：触发对象链接服务
@@ -234,120 +233,89 @@ namespace sap {
              * @param event 事件
              */
             function InputSuggest(event: sap.ui.base.Event): void {
-                let source: RepositoryInput = <any>sap.ui.getCore().byId(event.getParameter("id"));
-                let value: string = event.getParameter("suggestValue");
-                let autoSelected: boolean = event.getParameter("autoSelected");
-                let dataInfo: repository.IDataInfo = source.getDataInfo();
-                if (source instanceof RepositoryInput && source.getShowSuggestion() === true && dataInfo) {
-                    if ((<any>source)._lastSuggestValue) {
-                        if ((<any>source)._lastSuggestValue.trim() === value.trim()) {
-                            // 查询结果与上次一致，则使用优先使用已有的
-                            for (let item of source.getSuggestionItems()) {
-                                if (item.getKey() === value) {
-                                    source.setSelectedItem(item);
-                                    (<any>source).fireSuggestionItemSelected({
-                                        selectedItem: item
-                                    });
-                                    return;
-                                }
-                            }
-                        }
-                    }
-                    (<any>source)._lastSuggestValue = value;
-                    value = ibas.strings.replace(value, " ", "%");
-                    let criteria: any = source.getCriteria();
-                    if (criteria instanceof Function) {
-                        criteria = criteria(source);
-                    }
-                    if (ibas.objects.isNull(criteria)) {
-                        criteria = new ibas.Criteria();
-                    } else {
-                        criteria = criteria.clone();
-                    }
-                    if (ibas.objects.isNull(criteria.noChilds)) {
-                        criteria.noChilds = true;
-                    }
-                    if (!(criteria.result > 0)) {
-                        criteria.result = Math.round(ibas.config.get(ibas.CONFIG_ITEM_CRITERIA_RESULT_COUNT, 30) / 3);
-                        if (!(criteria.result > 0)) {
-                            criteria.result = 10;
-                        }
-                    }
-                    if (criteria.conditions.length > 1) {
-                        criteria.conditions.firstOrDefault().bracketOpen++;
-                        criteria.conditions.lastOrDefault().bracketClose++;
-                    }
-                    let condition: ibas.ICondition = criteria.conditions.create();
-                    condition.alias = dataInfo.key;
+                const source = event.getSource();
+                if (!(source instanceof RepositoryInput)) {
+                    return;
+                }
+                const isCurrent = repositories.latestRequest(source);
+                const value: string = event.getParameter("suggestValue");
+                const autoSelected: boolean = event.getParameter("autoSelected");
+                const dataInfo = source.getDataInfo();
+                if (source.getShowSuggestion() !== true || !dataInfo || typeof value !== "string") {
+                    return;
+                }
+                const inputValue = () => ((<any>source).getFocusDomRef() as HTMLInputElement)?.value ?? source.getValue();
+                const originalValue = inputValue();
+                const boRepository = source.getRepository();
+                const textField = dataInfo.text || dataInfo.key;
+                const configuredCriteria = source.getCriteria();
+                const baseCriteria = configuredCriteria instanceof Function ? configuredCriteria(source) : configuredCriteria;
+                const criteria = baseCriteria?.clone() ?? new ibas.Criteria();
+                if (ibas.objects.isNull(criteria.noChilds)) {
+                    criteria.noChilds = true;
+                }
+                if (!(criteria.result > 0)) {
+                    const limit = Math.round(ibas.config.get(ibas.CONFIG_ITEM_CRITERIA_RESULT_COUNT, 30) / 3);
+                    criteria.result = limit > 0 ? limit : 10;
+                }
+                if (criteria.conditions.length > 1) {
+                    criteria.conditions.firstOrDefault().bracketOpen++;
+                    criteria.conditions.lastOrDefault().bracketClose++;
+                }
+                let condition = criteria.conditions.create();
+                condition.alias = dataInfo.key;
+                condition.value = value;
+                condition.operation = ibas.emConditionOperation.CONTAIN;
+                if (dataInfo.key !== textField) {
+                    condition.bracketOpen++;
+                    condition = criteria.conditions.create();
+                    condition.alias = textField;
                     condition.value = value;
                     condition.operation = ibas.emConditionOperation.CONTAIN;
-                    if (dataInfo.key !== dataInfo.text) {
-                        condition.bracketOpen++;
-                        condition = criteria.conditions.create();
-                        condition.alias = dataInfo.text;
-                        condition.value = value;
-                        condition.operation = ibas.emConditionOperation.CONTAIN;
-                        condition.relationship = ibas.emConditionRelationship.OR;
-                        condition.bracketClose++;
+                    condition.relationship = ibas.emConditionRelationship.OR;
+                    condition.bracketClose++;
+                }
+                repository.fetch(boRepository, dataInfo, criteria, (items) => {
+                    if (
+                        !isCurrent() ||
+                        inputValue() !== originalValue ||
+                        source.getShowSuggestion() !== true ||
+                        source.getRepository() !== boRepository ||
+                        source.getDataInfo() !== dataInfo ||
+                        source.getCriteria() !== configuredCriteria
+                    ) {
+                        return;
                     }
-
-                    repository.fetch(source.getRepository(), dataInfo, criteria,
-                        (items) => {
-                            if (!(items instanceof Error)) {
-                                let sugItems: sap.ui.core.Item[] = source.getSuggestionItems();
-                                if (sugItems.length > items.length) {
-                                    for (let i: number = sugItems.length - 1; i >= 0; i--) {
-                                        sugItems.pop();
-                                    }
-                                }
-                                for (let i: number = 0; i < items.length; i++) {
-                                    if (i >= sugItems.length) {
-                                        sugItems.push(new sap.ui.core.ListItem("", {
-                                            key: items[i].key,
-                                            text: items[i].key,
-                                            // 键值名字相同，则不显示，否则值
-                                            additionalText: dataInfo.key === dataInfo.text ? undefined : items[i].text,
-                                        }));
-                                    } else {
-                                        let sugItem: sap.ui.core.Item = sugItems[i];
-                                        if (sugItem.getKey() !== items[i].key) {
-                                            sugItem.setKey(items[i].key);
-                                            sugItem.setText(items[i].key);
-                                            if (dataInfo.key !== dataInfo.text && sugItem instanceof sap.ui.core.ListItem) {
-                                                sugItem.setAdditionalText(items[i].text);
-                                            }
-                                        }
-                                    }
-                                }
-                                source.removeAllSuggestionItems();
-                                for (let item of sugItems) {
-                                    source.addSuggestionItem(item);
-                                }
-                                if (autoSelected === true) {
-                                    if (source.getSuggestionItems().length === 1) {
-                                        let item: any = source.getSuggestionItems()[0];
-                                        source.setSelectedItem(item);
-                                        (<any>source).fireSuggestionItemSelected({
-                                            selectedItem: item
-                                        });
-                                    } else if (source.getSuggestionItems().length > 1) {
-                                        // 多个可选值时，尝试选择完全一样的
-                                        for (let item of source.getSuggestionItems()) {
-                                            if (item.getKey() === value) {
-                                                source.setSelectedItem(item);
-                                                (<any>source).fireSuggestionItemSelected({
-                                                    selectedItem: item
-                                                });
-                                                break;
-                                            }
-                                        }
-                                    }
-                                }
-                            } else {
-                                source.removeAllSuggestionItems();
-                            }
+                    source.destroySuggestionItems();
+                    if (items instanceof Error) {
+                        return;
+                    }
+                    for (const item of items) {
+                        source.addSuggestionItem(
+                            new sap.ui.core.ListItem("", {
+                                key: item.key,
+                                text: item.key,
+                                additionalText: dataInfo.key === textField ? undefined : item.text
+                            })
+                        );
+                    }
+                    if (autoSelected === true) {
+                        const suggestions: sap.ui.core.Item[] = source.getSuggestionItems();
+                        const selected = suggestions.length === 1 ? suggestions[0] : suggestions.find((item) => item.getKey() === value);
+                        if (selected) {
+                            source.setSelectedItem(selected);
+                            (<any>source).fireSuggestionItemSelected({ selectedItem: selected });
                         }
-                    );
+                    }
+                });
+            }
+            function showInputDescription(input: RepositoryInput, value: string, text: string): void {
+                (<any>input).setProperty("value", text, true);
+                (<any>input).updateDomValue(text);
+                // 避免失焦时把程序回填的描述当作用户输入。
+                (<any>input).setLastValue(text);
+                if (!ibas.strings.isEmpty(value)) {
+                    input.setTooltip(ibas.strings.format("{0} - {1}", value, text));
                 }
             }
             /**
@@ -365,12 +333,11 @@ namespace sap {
                         /** 描述值 */
                         describeValue: { type: "boolean", defaultValue: true },
                         /** 值描述条件 */
-                        describeCriteria: { type: "any" },
+                        describeCriteria: { type: "any" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取业务仓库实例
                  */
@@ -426,6 +393,7 @@ namespace sap {
                  * @param value 值
                  */
                 setSelectedItem(this: RepositoryInput, value: sap.ui.core.Item): RepositoryInput {
+                    repositories.latestRequest(this);
                     sap.m.Input.prototype.setSelectedItem.apply(this, arguments);
                     if (value instanceof sap.ui.core.Item) {
                         this.setProperty("bindingValue", value.getKey());
@@ -452,30 +420,18 @@ namespace sap {
                  */
                 setBindingValue(this: RepositoryInput, value: string): RepositoryInput {
                     if (this.getDescribeValue() === true) {
-                        if (this.getSelectedKey() !== value) {
+                        if (this.getBindingValue() !== value || this.getSelectedKey() !== value) {
+                            repositories.latestRequest(this);
                             this.setProperty("selectedKey", value);
                             this.setProperty("bindingValue", value);
                             this.destroyTooltip();
-                            if (ibas.strings.isEmpty(value)) {
-                                this.updateDomValue("");
-                            } else {
-                                let item: sap.ui.core.Item = this.getSuggestionItemByKey(String(value));
-                                if (!ibas.objects.isNull(item)) {
-                                    this.setSelectedItem(item);
-                                    this.updateDomValue(item.getText());
-                                } else if (!ibas.strings.isEmpty(value)) {
-                                    // 没有此建议值
-                                    let dataInfo: repository.IDataInfo = this.getDataInfo();
-                                    if (ibas.objects.isNull(dataInfo) || dataInfo.key === dataInfo.text) {
-                                        // 值与描述一样，不再查询
-                                        this.setSelectedItem(new sap.ui.core.Item("", {
-                                            key: value,
-                                            text: value,
-                                        }));
-                                    } else {
-                                        this.describeValue(value);
-                                    }
-                                }
+                            const item = ibas.strings.isEmpty(value) ? null : this.getSuggestionItemByKey(String(value));
+                            (<any>this).setAssociation("selectedItem", item ?? null, true);
+                            const text = item instanceof sap.ui.core.ListItem ? item.getAdditionalText() || item.getText() : item?.getText();
+                            showInputDescription(this, value, text ?? (ibas.strings.isEmpty(value) ? "" : String(value)));
+                            const dataInfo = this.getDataInfo();
+                            if (!item && !ibas.strings.isEmpty(value) && dataInfo?.text && dataInfo.key !== dataInfo.text) {
+                                this.describeValue(value);
                             }
                         }
                         if (this.getShowValueLink() === true) {
@@ -502,22 +458,25 @@ namespace sap {
                     return this;
                 },
                 describeValue(this: RepositoryInput, value: string): void {
-                    let criteria: ibas.ICriteria;
-                    let dataInfo: repository.IDataInfo = this.getDataInfo();
-                    if (this.getDescribeCriteria() instanceof Function) {
-                        criteria = this.getDescribeCriteria()(value);
+                    const isCurrent = repositories.latestRequest(this);
+                    const dataInfo = this.getDataInfo();
+                    if (!dataInfo) {
+                        return;
                     }
+                    const boRepository = this.getRepository();
+                    const configuredCriteria = this.getDescribeCriteria();
+                    let criteria: ibas.ICriteria = configuredCriteria instanceof Function ? configuredCriteria(value) : undefined;
                     if (!(criteria instanceof ibas.Criteria)) {
                         criteria = new ibas.Criteria();
                         criteria.noChilds = true;
-                        for (let item of String(value).split(ibas.DATA_SEPARATOR)) {
-                            if (ibas.strings.isEmpty(item)) {
+                        for (const key of String(value).split(ibas.DATA_SEPARATOR)) {
+                            if (ibas.strings.isEmpty(key)) {
                                 continue;
                             }
-                            let condition: ibas.ICondition = criteria.conditions.create();
+                            const condition = criteria.conditions.create();
                             condition.alias = dataInfo.key;
-                            condition.value = item;
-                            if (criteria.conditions.length > 0) {
+                            condition.value = key;
+                            if (criteria.conditions.length > 1) {
                                 condition.relationship = ibas.emConditionRelationship.OR;
                             }
                         }
@@ -525,52 +484,23 @@ namespace sap {
                     if (criteria.conditions.length === 0) {
                         return;
                     }
-                    repository.batchFetch(this.getRepository(), this.getDataInfo(), criteria,
-                        (values) => {
-                            let item: sap.ui.core.ListItem = null;
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                                item = new sap.ui.core.ListItem("", {
-                                    key: value,
-                                    text: value,
-                                });
-                            } else {
-                                let keyBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                keyBudilder.map(null, "");
-                                keyBudilder.map(undefined, "");
-                                let textBudilder: ibas.StringBuilder = new ibas.StringBuilder();
-                                textBudilder.map(null, "");
-                                textBudilder.map(undefined, "");
-                                for (let value of values) {
-                                    if (keyBudilder.length > 0) {
-                                        keyBudilder.append(ibas.DATA_SEPARATOR);
-                                    }
-                                    if (textBudilder.length > 0) {
-                                        textBudilder.append(ibas.DATA_SEPARATOR);
-                                        textBudilder.append(" ");
-                                    }
-                                    keyBudilder.append(value.key);
-                                    textBudilder.append(value.text);
-                                }
-                                item = new sap.ui.core.ListItem("", {
-                                    key: keyBudilder.toString(),
-                                    text: textBudilder.toString(),
-                                });
-                            }
-                            // tslint:disable-next-line: triple-equals
-                            if (value === this.getProperty("bindingValue") || value == this.getProperty("bindingValue")) {
-                                let editable: boolean = this.getEditable();
-                                if (editable === false) {
-                                    this.setEditable(true);
-                                }
-                                this.setSelectedItem(item);
-                                this.updateDomValue(item.getText());
-                                if (editable === false) {
-                                    this.setEditable(editable);
-                                }
-                            }
+                    repository.batchFetch(boRepository, dataInfo, criteria, (values) => {
+                        if (
+                            !isCurrent() ||
+                            this.getBindingValue() !== value ||
+                            this.getRepository() !== boRepository ||
+                            this.getDataInfo() !== dataInfo ||
+                            this.getDescribeCriteria() !== configuredCriteria
+                        ) {
+                            return;
                         }
-                    );
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                            return;
+                        }
+                        const text = values.map((item) => item.text || item.key).join(ibas.DATA_SEPARATOR + " ");
+                        showInputDescription(this, value, text || String(value));
+                    });
                 },
                 applySettings(this: RepositoryInput, mSettings: any, oScope?: any): RepositoryInput {
                     if (!mSettings) {
@@ -636,7 +566,7 @@ namespace sap {
                         conditions.lastOrDefault().bracketClose++;
                     }
                     return conditions;
-                },
+                }
             });
             /**
              * 文本框：选择对象服务
@@ -645,7 +575,8 @@ namespace sap {
             function InputValueHelpRequest(event: sap.ui.base.Event): void {
                 let source: any = sap.ui.getCore().byId(event.getParameter("id"));
                 if (source instanceof SelectionInput) {
-                    let boCode: string, dataInfo: any = source.getDataInfo();
+                    let boCode: string,
+                        dataInfo: any = source.getDataInfo();
                     if (typeof dataInfo.type === "function") {
                         boCode = dataInfo.type.BUSINESS_OBJECT_CODE;
                     } else if (typeof dataInfo.type === "object") {
@@ -686,11 +617,11 @@ namespace sap {
                             }
                             let item: sap.ui.core.ListItem = new sap.ui.core.ListItem("", {
                                 key: keyBudilder.toString(),
-                                text: textBudilder.toString(),
+                                text: textBudilder.toString()
                             });
                             source.setSelectedItem(item);
                             source.updateDomValue(item.getText());
-                            source.fireAfterSelection({ selecteds: selecteds, });
+                            source.fireAfterSelection({ selecteds: selecteds });
                         }
                     });
                 }
@@ -702,17 +633,17 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 选择方式 */
-                        chooseType: { type: "int", defaultValue: ibas.emChooseType.SINGLE },
+                        chooseType: { type: "int", defaultValue: ibas.emChooseType.SINGLE }
                     },
                     events: {
-                        "afterSelection": {
+                        afterSelection: {
                             parameters: {
                                 selecteds: {
-                                    type: "array",
-                                },
+                                    type: "array"
+                                }
                             }
-                        },
-                    },
+                        }
+                    }
                 },
                 renderer: {},
                 /**
@@ -739,7 +670,7 @@ namespace sap {
                         mSettings.valueHelpRequest = InputValueHelpRequest;
                     }
                     return (<any>RepositoryInput.prototype).applySettings.apply(this, arguments);
-                },
+                }
             });
             /**
              * 超级文本框
@@ -748,12 +679,11 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 绑定值 */
-                        bindingValue: { type: "string", defaultValue: null },
+                        bindingValue: { type: "string", defaultValue: null }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取绑定值
                  */
@@ -783,13 +713,28 @@ namespace sap {
                     return this;
                 }
             });
+            const userInputsWithExplicitKey = new WeakSet<UserInput>();
+
+            function configureUserInput(input: UserInput, bindingType: any): void {
+                const dataInfo = input.getDataInfo();
+                const lookupByEntry = input.getChooseType() === ibas.emChooseType.MULTIPLE || bindingType instanceof data.Numeric;
+                const key = userInputsWithExplicitKey.has(input) ? dataInfo?.key : lookupByEntry ? "DocEntry" : "Code";
+                if (dataInfo?.type && dataInfo.key === key && dataInfo.text) {
+                    return;
+                }
+                RepositoryInput.prototype.setDataInfo.call(input, {
+                    type: dataInfo?.type ?? ibas.boFactory.classOf(ibas.config.applyVariables("${Company}_SYS_USER")),
+                    key,
+                    text: dataInfo?.text || "Name",
+                    note: dataInfo?.note
+                });
+            }
             /**
              * 用户数据-输入框
              */
             SelectionInput.extend("sap.extension.m.UserInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -809,9 +754,7 @@ namespace sap {
                     if (ibas.objects.isNull(criteria)) {
                         criteria = variables.get(UserInput, "criteria");
                         if (ibas.objects.isNull(criteria)) {
-                            criteria = [
-                                new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())
-                            ];
+                            criteria = [new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())];
                             variables.set(criteria, UserInput, "criteria");
                         }
                         this.setCriteria(criteria);
@@ -821,38 +764,23 @@ namespace sap {
                     }
                     return this;
                 },
+                setDataInfo(this: UserInput, value: repository.IDataInfo | any): UserInput {
+                    if (!ibas.strings.isEmpty(value?.key)) {
+                        userInputsWithExplicitKey.add(this);
+                    } else {
+                        userInputsWithExplicitKey.delete(this);
+                    }
+                    RepositoryInput.prototype.setDataInfo.call(this, value);
+                    const bindingInfo: any = (<any>this).getBindingInfo("bindingValue");
+                    if (bindingInfo) {
+                        configureUserInput(this, bindingInfo.type);
+                    }
+                    return this;
+                },
                 /** 重写绑定 */
                 bindProperty(this: UserInput, sName: string, oBindingInfo: any): UserInput {
-                    if (ibas.strings.equals(sName, "bindingValue") && !ibas.objects.isNull(oBindingInfo)) {
-                        // 构建数据信息，根据绑定的数据类型
-                        let dataInfo: repository.IDataInfo = this.getDataInfo();
-                        if (ibas.objects.isNull(dataInfo)) {
-                            let infoName: string = "dataInfoCode", infoKey: string = "Code";
-                            // 允许多选或绑定类型为数值型时，使用DocEntry
-                            if (this.getChooseType() === ibas.emChooseType.MULTIPLE
-                                || oBindingInfo.type instanceof data.Numeric) {
-                                infoName = "dataInfo_DocEntry";
-                                infoKey = "DocEntry";
-                            }
-                            dataInfo = variables.get(UserInput, infoName);
-                            if (ibas.objects.isNull(dataInfo)) {
-                                dataInfo = {
-                                    type: ibas.boFactory.classOf(ibas.config.applyVariables("${Company}_SYS_USER")),
-                                    key: infoKey,
-                                    text: "Name",
-                                };
-                                variables.set(dataInfo, UserInput, infoName);
-                            }
-                            this.setDataInfo(dataInfo);
-                        } else {
-                            if (!dataInfo.type) {
-                                dataInfo.type = ibas.boFactory.classOf(ibas.config.applyVariables("${Company}_SYS_USER"));
-                            } else if (!dataInfo.key) {
-                                dataInfo.key = oBindingInfo.type instanceof data.Numeric ? "DocEntry" : "Code";
-                            } else if (!dataInfo.text) {
-                                dataInfo.text = "Name";
-                            }
-                        }
+                    if (sName === "bindingValue" && oBindingInfo) {
+                        configureUserInput(this, oBindingInfo.type);
                     }
                     SelectionInput.prototype.bindProperty.apply(this, arguments);
                     return this;
@@ -863,8 +791,7 @@ namespace sap {
              */
             SelectionInput.extend("sap.extension.m.OrganizationInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -887,7 +814,7 @@ namespace sap {
                             dataInfo = {
                                 type: ibas.boFactory.classOf(ibas.config.applyVariables("${Company}_SYS_ORGANIZATION")),
                                 key: "Code",
-                                text: "Name",
+                                text: "Name"
                             };
                             variables.set(dataInfo, OrganizationInput, "dataInfo");
                         }
@@ -905,9 +832,7 @@ namespace sap {
                     if (ibas.objects.isNull(criteria)) {
                         criteria = variables.get(OrganizationInput, "criteria");
                         if (ibas.objects.isNull(criteria)) {
-                            criteria = [
-                                new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())
-                            ];
+                            criteria = [new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())];
                             variables.set(criteria, OrganizationInput, "criteria");
                         }
                         this.setCriteria(criteria);
@@ -923,8 +848,7 @@ namespace sap {
              */
             OrganizationInput.extend("sap.extension.m.RoleInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -940,8 +864,7 @@ namespace sap {
              */
             SelectionInput.extend("sap.extension.m.BusinessObjectInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -988,14 +911,12 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 显示选择钮 */
-                        showValueHelp: { type: "boolean", defaultValue: true },
+                        showValueHelp: { type: "boolean", defaultValue: true }
                     },
-                    aggregations: {
-                    },
+                    aggregations: {},
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /** 初始化 */
                 init(this: IconInput): void {
                     // 调用基类构造
@@ -1010,10 +931,10 @@ namespace sap {
                                     path: "/",
                                     template: new sap.m.StandardListItem("", {
                                         title: {
-                                            path: "name",
+                                            path: "name"
                                         },
                                         icon: {
-                                            path: "name",
+                                            path: "name"
                                         }
                                     })
                                 },
@@ -1023,9 +944,7 @@ namespace sap {
                                         let oBinding: any = source.getBinding("items");
                                         if (oBinding instanceof sap.ui.model.json.JSONListBinding) {
                                             let value: string = event.getParameter("value");
-                                            oBinding.filter([
-                                                new sap.ui.model.Filter("name", sap.ui.model.FilterOperator.Contains, value)
-                                            ]);
+                                            oBinding.filter([new sap.ui.model.Filter("name", sap.ui.model.FilterOperator.Contains, value)]);
                                         }
                                     }
                                 },
@@ -1073,7 +992,7 @@ namespace sap {
                         }
                     }
                     return this;
-                },
+                }
             });
             /**
              * 图标-输入框
@@ -1084,14 +1003,12 @@ namespace sap {
                         /** 显示选择钮 */
                         showValueHelp: { type: "boolean", defaultValue: true },
                         /** 可输入 */
-                        valueHelpOnly: { type: "boolean", defaultValue: true },
+                        valueHelpOnly: { type: "boolean", defaultValue: true }
                     },
-                    aggregations: {
-                    },
+                    aggregations: {},
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /** 初始化 */
                 init(this: ColorInput): void {
                     // 调用基类构造
@@ -1139,7 +1056,7 @@ namespace sap {
                         icon.setBackgroundColor(value);
                     }
                     return this;
-                },
+                }
             });
             /**
              * 数据所有者-输入框
@@ -1148,7 +1065,7 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 用户组织 */
-                        organization: { type: "string" },
+                        organization: { type: "string" }
                     },
                     events: {}
                 },
@@ -1193,8 +1110,7 @@ namespace sap {
              */
             OrganizationInput.extend("sap.extension.m.DataOrganizationInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -1234,7 +1150,7 @@ namespace sap {
                         /** 属性名称 */
                         propertyName: { type: "string" },
                         /** 仅值选择，不可输入 */
-                        valueHelpOnly: { type: "boolean", defaultValue: false },
+                        valueHelpOnly: { type: "boolean", defaultValue: false }
                     },
                     events: {}
                 },
@@ -1242,14 +1158,14 @@ namespace sap {
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: PropertyInput): { code: string, name?: string } | string {
+                getDataInfo(this: PropertyInput): { code: string; name?: string } | string {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: PropertyInput, value: { code: string, name?: string } | string): PropertyInput {
+                setDataInfo(this: PropertyInput, value: { code: string; name?: string } | string): PropertyInput {
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -1321,16 +1237,16 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: PropertyInput): PropertyInput {
-                    let boInfo: { code: string, name?: string } | string | Function = this.getDataInfo();
+                    let boInfo: { code: string; name?: string } | string | Function = this.getDataInfo();
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
-                            name: undefined,
+                            name: undefined
                         };
                     } else if (typeof boInfo === "function") {
                         boInfo = {
                             code: ibas.objects.typeOf(boInfo).BUSINESS_OBJECT_CODE,
-                            name: undefined,
+                            name: undefined
                         };
                     }
                     if (!boInfo || !boInfo.code) {
@@ -1368,13 +1284,16 @@ namespace sap {
                                         if (ibas.strings.equalsIgnoreCase(propertyName, property.name)) {
                                             if (property.values instanceof Array) {
                                                 for (let item of property.values) {
-                                                    this.addSuggestionItem(new SelectItem("", {
-                                                        key: item.value,
-                                                        text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
-                                                        default: item.default,
-                                                    }));
+                                                    this.addSuggestionItem(
+                                                        new SelectItem("", {
+                                                            key: item.value,
+                                                            text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
+                                                            default: item.default
+                                                        })
+                                                    );
                                                 }
-                                            } break;
+                                            }
+                                            break;
                                         }
                                     }
                                     if (this.getSuggestionItems().length > 0) {
@@ -1411,22 +1330,22 @@ namespace sap {
                                 for (let item of source.getSuggestionItems()) {
                                     if (item instanceof SelectItem) {
                                         if (item.getDefault() === true) {
-                                            source.setSelectedItem(item); return;
+                                            source.setSelectedItem(item);
+                                            return;
                                         }
                                     }
                                 }
                             }
                         }
                     });
-                },
+                }
             });
             /**
              * 分支-输入框
              */
             SelectionInput.extend("sap.extension.m.BranchInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},
@@ -1449,7 +1368,7 @@ namespace sap {
                             dataInfo = {
                                 type: ibas.boFactory.classOf(ibas.config.applyVariables("${Company}_AC_BRANCH")),
                                 key: "Code",
-                                text: "Name",
+                                text: "Name"
                             };
                             variables.set(dataInfo, BranchInput, "dataInfo");
                         }
@@ -1467,9 +1386,7 @@ namespace sap {
                     if (ibas.objects.isNull(criteria)) {
                         criteria = variables.get(BranchInput, "criteria");
                         if (ibas.objects.isNull(criteria)) {
-                            criteria = [
-                                new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())
-                            ];
+                            criteria = [new ibas.Condition("Activated", ibas.emConditionOperation.EQUAL, ibas.emYesNo.YES.toString())];
                             variables.set(criteria, BranchInput, "criteria");
                         }
                         this.setCriteria(criteria);
@@ -1485,8 +1402,7 @@ namespace sap {
              */
             BranchInput.extend("sap.extension.m.DataBranchInput", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {}
                 },
                 renderer: {},

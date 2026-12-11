@@ -28,20 +28,20 @@ namespace sap {
                 renderer: {
                 },
                 _handleStepChanged: function (event: any): void {
-                    let previousStepIndex: any = ((typeof event === "number") ? event : event.getParameter("current")) - 2;
-                    if (ibas.objects.isNull(this._aStepPath)) {
+                    const current = typeof event === "number" ? event : event?.getParameter?.("current");
+                    if (!Number.isInteger(current) || current < 1) {
                         return;
                     }
-                    let previousStep: any = this._aStepPath[previousStepIndex];
-                    if (ibas.objects.isNull(this._getNextStep)) {
+                    const previousIndex = current - 2;
+                    const previousStep = this._aStepPath?.[previousIndex];
+                    const step = this._getNextStep instanceof Function && previousStep ? this._getNextStep(previousStep, previousIndex) : this.getSteps()[current - 1];
+                    if (!(step instanceof sap.m.WizardStep)) {
                         return;
                     }
-                    let subsequentStep: any = this._getNextStep(previousStep, previousStepIndex);
-                    let focusFirstElement: any = sap.ui.Device.system.desktop ? true : false;
-                    this.goToStep(subsequentStep, focusFirstElement);
+                    this.goToStep(step, sap.ui.Device.system.desktop === true);
                     // 从标签点击步骤时，event类型为标签的object类型，只有标签点击时触发自定义事件
                     if (typeof event !== "number") {
-                        this.fireToStep({ step: subsequentStep });
+                        this.fireToStep({ step });
                     }
                 },
             });

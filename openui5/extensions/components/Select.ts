@@ -264,7 +264,7 @@ namespace sap {
                             type: "boolean",
                             group: "Behavior",
                             defaultValue: false
-                        },
+                        }
                     },
                     events: {}
                 },
@@ -319,28 +319,32 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: RepositorySelect): RepositorySelect {
+                    const isCurrent = repositories.latestRequest(this);
                     this.destroyItems();
-                    repository.batchFetch(this.getRepository(), this.getDataInfo(), this.getCriteria(),
-                        (values) => {
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                for (let item of values) {
-                                    let sItem: any = this.getItemByKey(item.key);
-                                    if (sItem instanceof ui.core.Item) {
-                                        sItem.setText(item.text);
-                                        sItem.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text));
-                                    } else {
-                                        this.addItem(new SelectItem("", {
+                    repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(), (values) => {
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            for (let item of values) {
+                                let sItem: any = this.getItemByKey(item.key);
+                                if (sItem instanceof ui.core.Item) {
+                                    sItem.setText(item.text);
+                                    sItem.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text));
+                                } else {
+                                    this.addItem(
+                                        new SelectItem("", {
                                             key: item.key,
                                             text: item.text,
                                             tooltip: ibas.strings.format("{0} - {1}", item.key, item.text)
-                                        }));
-                                    }
+                                        })
+                                    );
                                 }
                             }
                         }
-                    );
+                    });
                     return this;
                 }
             });
@@ -401,7 +405,10 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: PropertySelect): PropertySelect {
-                    let boInfo: { code: string, name?: string } | string | Function = this.getDataInfo();
+                    const isCurrent = repositories.latestRequest(this);
+                    const dataInfo = this.getDataInfo();
+                    const bindingPath = this.getBindingPath("bindingValue");
+                    let boInfo: { code: string; name?: string } | string | Function = dataInfo;
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
@@ -416,7 +423,8 @@ namespace sap {
                     if (!boInfo || !boInfo.code) {
                         return this;
                     }
-                    let propertyName: string = this.getPropertyName();
+                    const configuredProperty = this.getPropertyName();
+                    let propertyName = configuredProperty;
                     if (ibas.strings.isEmpty(propertyName)) {
                         // 未设置属性则使用绑定的
                         propertyName = this.getBindingPath("bindingValue");
@@ -431,6 +439,14 @@ namespace sap {
                         boCode: ibas.config.applyVariables(boInfo.code),
                         boName: boInfo.name,
                         onCompleted: (opRslt) => {
+                            if (
+                                !isCurrent() ||
+                                this.getDataInfo() !== dataInfo ||
+                                this.getPropertyName() !== configuredProperty ||
+                                (ibas.strings.isEmpty(configuredProperty) && this.getBindingPath("bindingValue") !== bindingPath)
+                            ) {
+                                return;
+                            }
                             try {
                                 if (opRslt.resultCode !== 0) {
                                     throw new Error(opRslt.message);
@@ -490,7 +506,7 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 对象编码 */
-                        objectCode: { type: "string" },
+                        objectCode: { type: "string" }
                     },
                     events: {}
                 },
@@ -531,6 +547,7 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: SeriesSelect): SeriesSelect {
+                    const isCurrent = repositories.latestRequest(this);
                     this.destroyItems();
                     let objectCode: string = this.getObjectCode();
                     if (ibas.strings.isEmpty(objectCode)) {
@@ -540,7 +557,7 @@ namespace sap {
                     let seriesDataInfo: any = {
                         type: "BOSeriesNumbering",
                         key: "Series",
-                        text: "SeriesName",
+                        text: "SeriesName"
                     };
                     let criteria: ibas.ICriteria = new ibas.Criteria();
                     let condition: ibas.ICondition = criteria.conditions.create();
@@ -552,35 +569,40 @@ namespace sap {
                     let sort: ibas.ISort = criteria.sorts.create();
                     sort.alias = "Series";
                     sort.sortType = ibas.emSortType.DESCENDING;
-                    repository.fetch(seriesRepository, seriesDataInfo, criteria,
-                        (values) => {
-                            this.addItem(new SelectItem("", {
+                    repository.fetch(seriesRepository, seriesDataInfo, criteria, (values) => {
+                        if (!isCurrent() || this.getObjectCode() !== objectCode) {
+                            return;
+                        }
+                        this.addItem(
+                            new SelectItem("", {
                                 key: 0,
                                 text: ibas.i18n.prop("openui5_manual_series")
-                            }));
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                for (let item of values) {
-                                    let sItem: any = this.getItemByKey(item.key);
-                                    if (sItem instanceof ui.core.Item) {
-                                        sItem.setText(item.text);
-                                    } else {
-                                        this.addItem(new SelectItem("", {
+                            })
+                        );
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            for (let item of values) {
+                                let sItem: any = this.getItemByKey(item.key);
+                                if (sItem instanceof ui.core.Item) {
+                                    sItem.setText(item.text);
+                                } else {
+                                    this.addItem(
+                                        new SelectItem("", {
                                             key: item.key,
                                             text: item.text,
-                                            default: values.lastOrDefault() === item ? true : undefined,
-                                        }));
-                                    }
+                                            default: values.lastOrDefault() === item ? true : undefined
+                                        })
+                                    );
                                 }
                             }
                         }
-                    );
+                    });
                     return this;
                 },
                 isEmptyValue(value: any): boolean {
                     return !(value > 0);
-                },
+                }
             });
             /**
              * 重复字符计数-选择框
@@ -665,7 +687,9 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: PropertySelect): PropertySelect {
-                    let boInfo: { code: string, name?: string } | string | Function = this.getDataInfo();
+                    const isCurrent = repositories.latestRequest(this);
+                    const dataInfo = this.getDataInfo();
+                    let boInfo: { code: string; name?: string } | string | Function = dataInfo;
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
@@ -687,6 +711,9 @@ namespace sap {
                         boCode: ibas.config.applyVariables(boInfo.code),
                         boName: boInfo.name,
                         onCompleted: (opRslt) => {
+                            if (!isCurrent() || this.getDataInfo() !== dataInfo) {
+                                return;
+                            }
                             try {
                                 if (opRslt.resultCode !== 0) {
                                     throw new Error(opRslt.message);
@@ -722,6 +749,7 @@ namespace sap {
             });
             let currencyRepository: any = null;
             let currencyDataInfo: any = null;
+            const currencyKeys = new WeakMap<CurrencySelect, Map<string, string>>();
             /**
              * 货币-选择框
              */
@@ -729,34 +757,24 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 比例 */
-                        columnRatio: { type: "string", defaultValue: "2:3" },
+                        columnRatio: { type: "string", defaultValue: "2:3" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 设置绑定值
                  * @param value 值
                  */
                 setBindingValue(this: CurrencySelect, value: string): CurrencySelect {
-                    let item: ui.core.Item = this.getItemByKey("value");
-                    if (ibas.objects.isNull(item)) {
-                        for (let cItem of this.getItems()) {
-                            if (cItem instanceof ui.core.ListItem) {
-                                if (cItem.getAdditionalText() === value) {
-                                    value = cItem.getKey();
-                                    break;
-                                }
-                            }
-                        }
-                    }
-                    return Select.prototype.setBindingValue.apply(this, arguments);
+                    return Select.prototype.setBindingValue.call(this, currencyKeys.get(this)?.get(value) ?? value);
                 },
                 /**
                  * 加载可选值
                  */
                 loadItems(this: CurrencySelect): CurrencySelect {
+                    const isCurrent = repositories.latestRequest(this);
+                    currencyKeys.delete(this);
                     this.destroyItems();
                     if (ibas.objects.isNull(currencyRepository)) {
                         currencyRepository = ibas.boFactory.create("BORepositoryAccounting");
@@ -773,32 +791,57 @@ namespace sap {
                     let condition: ibas.ICondition = criteria.conditions.create();
                     condition.alias = "Activated";
                     condition.value = "YES";
-                    repository.batchFetch(currencyRepository, currencyDataInfo, criteria,
-                        (values) => {
-                            if (values instanceof Error) {
-                                ibas.logger.log(values);
-                            } else {
-                                let deCurrency: string = ibas.config.get(ibas.CONFIG_ITEM_DEFAULT_CURRENCY, "");
-                                for (let item of values) {
-                                    let sItem: any = this.getItemByKey(item.key);
-                                    if (sItem instanceof ui.core.Item) {
-                                        sItem.setText(item.text);
-                                        if (sItem instanceof ui.core.ListItem) {
-                                            sItem.setAdditionalText(item.note);
-                                        }
-                                    } else {
-                                        this.addItem(new SelectItem("", {
+                    repository.batchFetch(currencyRepository, currencyDataInfo, criteria, (values) => {
+                        if (!isCurrent()) {
+                            return;
+                        }
+                        if (values instanceof Error) {
+                            ibas.logger.log(values);
+                        } else {
+                            const value = this.getBindingValue();
+                            const keys = new Map<string, string>();
+                            for (const item of values) {
+                                keys.set(item.key, item.key);
+                            }
+                            for (const item of values) {
+                                if (item.note && !keys.has(item.note)) {
+                                    keys.set(item.note, item.key);
+                                }
+                            }
+                            currencyKeys.set(this, keys);
+                            let deCurrency: string = ibas.config.get(ibas.CONFIG_ITEM_DEFAULT_CURRENCY, "");
+                            for (let item of values) {
+                                let sItem: any = this.getItemByKey(item.key);
+                                if (sItem instanceof ui.core.Item) {
+                                    sItem.setText(item.key);
+                                    if (sItem instanceof ui.core.ListItem) {
+                                        sItem.setAdditionalText(item.text);
+                                    }
+                                } else {
+                                    this.addItem(
+                                        new SelectItem("", {
                                             key: item.key,
                                             text: item.key,
                                             additionalText: item.text,
-                                            tooltip: ibas.strings.format("{0} - {1}", item.key, item.text + (item.note && item.note !== item.key ? ibas.strings.format(" ({0})", item.note) : "")),
-                                            default: (deCurrency === item.key || deCurrency === item.note) ? true : undefined,
-                                        }));
-                                    }
+                                            tooltip: ibas.strings.format(
+                                                "{0} - {1}",
+                                                item.key,
+                                                item.text + (item.note && item.note !== item.key ? ibas.strings.format(" ({0})", item.note) : "")
+                                            ),
+                                            default: deCurrency === item.key || deCurrency === item.note ? true : undefined
+                                        })
+                                    );
+                                }
+                            }
+                            if (keys.has(value) && keys.get(value) !== value) {
+                                this.setBindingValue(value);
+                                const placeholder = this.getItemByKey(value);
+                                if (placeholder) {
+                                    this.removeItem(placeholder)?.destroy();
                                 }
                             }
                         }
-                    );
+                    });
                     return this;
                 },
                 applySettings(this: Select, mSettings: any): CurrencySelect {
@@ -810,8 +853,20 @@ namespace sap {
                     }
                     Select.prototype.applySettings.call(this, mSettings);
                     return this;
-                },
+                }
             });
+            const CURRENCY_RATE_TIMEOUT: number = 30000;
+
+            function setCurrencyRateMessage(input: sap.m.Input, state: sap.ui.core.ValueState, message: string): void {
+                input.setValueState(state);
+                input.setValueStateText(message);
+                input.setTooltip(message);
+            }
+
+            function currencyRateDate(date: any): number {
+                return date instanceof Date && Number.isFinite(date.getTime()) ? date.getTime() : undefined;
+            }
+
             /**
              * 货币和汇率-选择框
              */
@@ -825,14 +880,14 @@ namespace sap {
                         /** 币种 */
                         currency: { type: "string" },
                         /** 本位币 */
-                        baseCurrency: { type: "string" },
+                        baseCurrency: { type: "string" }
                     },
                     aggregations: {
-                        "_currency": { type: "sap.extension.m.CurrencySelect", multiple: false },
-                        "_rate": { type: "sap.m.Input", multiple: false },
+                        _currency: { type: "sap.extension.m.CurrencySelect", multiple: false },
+                        _rate: { type: "sap.m.Input", multiple: false }
                     },
                     events: {
-                        "currencyChanged": {
+                        currencyChanged: {
                             parameters: {
                                 baseCurrency: {
                                     type: "string"
@@ -845,9 +900,9 @@ namespace sap {
                                 },
                                 rate: {
                                     type: "float"
-                                },
+                                }
                             }
-                        },
+                        }
                     }
                 },
                 renderer: function (this: CurrencyRateSelect, oRm: sap.ui.core.RenderManager, oControl: CurrencyRateSelect): void {
@@ -876,34 +931,40 @@ namespace sap {
                     oRm.close("div");
                 },
                 applySettings(this: CurrencyRateSelect): void {
-                    this.setAggregation("_rate", new sap.m.Input("", {
-                        type: sap.m.InputType.Number,
-                        textAlign: sap.ui.core.TextAlign.Right,
-                        change(this: sap.m.Input, event: sap.ui.base.Event): void {
-                            let source: any = (<any>event.getSource())?.getParent();
-                            if (source instanceof CurrencyRateSelect) {
-                                source.setRate(ibas.numbers.valueOf(this.getValue()));
-                            }
-                        }
-                    }));
-                    this.setAggregation("_currency", new CurrencySelect("", {
-                        width: "100%",
-                        change(this: CurrencySelect, event: sap.ui.base.Event): void {
-                            let source: any = (<any>event.getSource())?.getParent();
-                            if (source instanceof CurrencyRateSelect) {
-                                if (!ibas.strings.equals(this.getBindingValue(), source.getCurrency())) {
-                                    source.setCurrency(this.getBindingValue());
+                    this.setAggregation(
+                        "_rate",
+                        new sap.m.Input("", {
+                            type: sap.m.InputType.Number,
+                            textAlign: sap.ui.core.TextAlign.Right,
+                            change(this: sap.m.Input, event: sap.ui.base.Event): void {
+                                let source: any = (<any>event.getSource())?.getParent();
+                                if (source instanceof CurrencyRateSelect) {
+                                    source.setRate(ibas.numbers.valueOf(this.getValue()));
                                 }
                             }
-                        }
-                    }).addStyleClass("sapUiTinyMarginBegin"));
+                        })
+                    );
+                    this.setAggregation(
+                        "_currency",
+                        new CurrencySelect("", {
+                            width: "100%",
+                            change(this: CurrencySelect, event: sap.ui.base.Event): void {
+                                let source: any = (<any>event.getSource())?.getParent();
+                                if (source instanceof CurrencyRateSelect) {
+                                    if (!ibas.strings.equals(this.getBindingValue(), source.getCurrency())) {
+                                        source.setCurrency(this.getBindingValue());
+                                    }
+                                }
+                            }
+                        }).addStyleClass("sapUiTinyMarginBegin")
+                    );
                     (<any>sap.ui.core.Control.prototype).applySettings.apply(this, arguments);
                 },
                 getCurrencySelect(): CurrencySelect {
-                    return (<CurrencySelect>this.getAggregation("_currency"));
+                    return <CurrencySelect>this.getAggregation("_currency");
                 },
                 getRateInput(): sap.m.Input {
-                    return (<sap.m.Input>this.getAggregation("_rate"));
+                    return <sap.m.Input>this.getAggregation("_rate");
                 },
                 setEditable(this: CurrencyRateSelect, value: boolean): CurrencyRateSelect {
                     this.setProperty("editable", value);
@@ -911,40 +972,68 @@ namespace sap {
                     this.getCurrencySelect().setEditable(value);
                     return this;
                 },
-                setRate(this: CurrencyRateSelect, value: any): CurrencyRateSelect {
+                setRate(this: CurrencyRateSelect, value: number, onlyValue: boolean = false): CurrencyRateSelect {
                     this.setProperty("rate", value);
-                    this.getRateInput().setValue(data.formatValue(data.Rate, value, "string"));
-                    return this;
-                },
-                setDate(this: CurrencyRateSelect, value: any, onlyValue: boolean = false): CurrencyRateSelect {
-                    this.setProperty("date", value);
-                    if (onlyValue === false) {
-                        this.fireCurrencyChanged({
-                            date: value,
-                        });
+                    const text = data.formatValue(data.Rate, value, "string");
+                    const input = this.getRateInput();
+                    input.setValue(text);
+                    if (onlyValue) {
+                        return this;
+                    }
+                    repositories.latestRequest(this);
+                    const currency = this.getCurrency();
+                    const baseCurrency = this.getBaseCurrency();
+                    if (Number.isFinite(value) && value > 0) {
+                        if (!ibas.strings.isEmpty(currency) && !ibas.strings.isEmpty(baseCurrency)) {
+                            setCurrencyRateMessage(input, sap.ui.core.ValueState.Success, ibas.i18n.prop("openui5_currency_rate", currency, baseCurrency, text));
+                        }
+                    } else {
+                        setCurrencyRateMessage(
+                            input,
+                            sap.ui.core.ValueState.Error,
+                            ibas.i18n.prop("openui5_currency_no_rate", currency, ibas.dates.toString(this.getDate(), "yyyy-MM-dd"))
+                        );
                     }
                     return this;
                 },
-                setCurrency(this: CurrencyRateSelect, value: any, onlyValue: boolean = false): CurrencyRateSelect {
-                    let oldValue: any = this.getProperty("currency");
-                    if (oldValue !== value) {
-                        this.setProperty("rate", 0);
-                        this.setProperty("currency", value, true);
-                        this.getCurrencySelect().setSelectedKey(value);
-                        if (onlyValue === false) {
-                            this.fireCurrencyChanged({
-                                currency: value,
-                            });
+                setDate(this: CurrencyRateSelect, value: Date, onlyValue: boolean = false): CurrencyRateSelect {
+                    const previous = currencyRateDate(this.getDate());
+                    const next = currencyRateDate(value);
+                    this.setProperty("date", value);
+                    if (previous !== next) {
+                        repositories.latestRequest(this);
+                        if (!onlyValue) {
+                            if (previous !== undefined) {
+                                this.setRate(0, true);
+                            }
+                            this.fireCurrencyChanged({ date: value });
                         }
                     }
                     return this;
                 },
-                setBaseCurrency(this: CurrencyRateSelect, value: any, onlyValue: boolean = false): CurrencyRateSelect {
+                setCurrency(this: CurrencyRateSelect, value: string, onlyValue: boolean = false): CurrencyRateSelect {
+                    if (this.getCurrency() !== value) {
+                        repositories.latestRequest(this);
+                        this.setRate(0, true);
+                        this.setProperty("currency", value, true);
+                        this.getCurrencySelect().setSelectedKey(value);
+                        if (!onlyValue) {
+                            this.fireCurrencyChanged({ currency: value });
+                        }
+                    }
+                    return this;
+                },
+                setBaseCurrency(this: CurrencyRateSelect, value: string, onlyValue: boolean = false): CurrencyRateSelect {
+                    const previous = this.getBaseCurrency();
                     this.setProperty("baseCurrency", value);
-                    if (onlyValue === false) {
-                        this.fireCurrencyChanged({
-                            baseCurrency: value,
-                        });
+                    if (previous !== value) {
+                        repositories.latestRequest(this);
+                        if (!onlyValue) {
+                            if (!ibas.strings.isEmpty(previous)) {
+                                this.setRate(0, true);
+                            }
+                            this.fireCurrencyChanged({ baseCurrency: value });
+                        }
                     }
                     return this;
                 },
@@ -968,67 +1057,70 @@ namespace sap {
                         }
                     });
                     this.attachCurrencyChanged(undefined, (event: sap.ui.base.Event) => {
-                        let source: any = sap.ui.getCore().byId(event.getParameter("id"));
-                        if (source instanceof CurrencyRateSelect) {
-                            // 有汇率不触发
-                            source.getRateInput().setValueState(undefined);
-                            source.getRateInput().setValueStateText(undefined);
-                            source.getRateInput().setTooltip(undefined);
-                            if (source.getRate() > 0) {
+                        const source: any = event.getSource();
+                        if (!(source instanceof CurrencyRateSelect)) {
+                            return;
+                        }
+                        const isCurrent = repositories.latestRequest(source);
+                        const input = source.getRateInput();
+                        const baseCurrency = source.getBaseCurrency();
+                        const currency = source.getCurrency();
+                        const date = source.getDate();
+                        const dateKey = currencyRateDate(date);
+                        if (ibas.strings.isEmpty(baseCurrency)) {
+                            setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, ibas.i18n.prop("openui5_currency_no_base_currency"));
+                            return;
+                        }
+                        if (ibas.strings.isEmpty(currency)) {
+                            setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, ibas.i18n.prop("openui5_currency_no_currency"));
+                            return;
+                        }
+                        if (currency === baseCurrency) {
+                            source.setRate(1);
+                            return;
+                        }
+                        if (source.getRate() > 0) {
+                            source.setRate(source.getRate());
+                            return;
+                        }
+                        if (dateKey === undefined) {
+                            setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, ibas.i18n.prop("openui5_currency_no_date"));
+                            return;
+                        }
+
+                        const noRate = ibas.i18n.prop("openui5_currency_no_rate", currency, ibas.dates.toString(date, "yyyy-MM-dd"));
+                        if (!(source.loadCurrencyRate instanceof Function)) {
+                            setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, noRate);
+                            return;
+                        }
+                        setCurrencyRateMessage(input, sap.ui.core.ValueState.Warning, ibas.i18n.prop("openui5_currency_rate_settting"));
+                        let completed = false;
+                        const done = (result: number | Error): void => {
+                            if (completed) {
                                 return;
                             }
-                            let baseCurrency: string = source.getBaseCurrency();
-                            // 没有本币
-                            if (ibas.strings.isEmpty(source.getBaseCurrency())) {
-                                source.getRateInput().setValueState(sap.ui.core.ValueState.Error);
-                                source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_no_base_currency"));
+                            completed = true;
+                            clearTimeout(timer);
+                            if (
+                                !isCurrent() ||
+                                source.getCurrency() !== currency ||
+                                source.getBaseCurrency() !== baseCurrency ||
+                                currencyRateDate(source.getDate()) !== dateKey ||
+                                source.getRate() > 0
+                            ) {
                                 return;
                             }
-                            let currency: string = source.getCurrency();
-                            // 未选择货币
-                            if (ibas.strings.isEmpty(currency)) {
-                                source.getRateInput().setValueState(sap.ui.core.ValueState.Error);
-                                source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_no_currency"));
-                                return;
+                            if (result instanceof Error || !(Number.isFinite(result) && result > 0)) {
+                                setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, result instanceof Error ? result.message : noRate);
+                            } else {
+                                source.setRate(result);
                             }
-                            // 与本币相同
-                            if (currency === baseCurrency) {
-                                source.setRate(1);
-                                source.getRateInput().setValueState(sap.ui.core.ValueState.Success);
-                                source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_rate",
-                                    source.getCurrency(), source.getBaseCurrency(), "1.0000"
-                                ));
-                                source.getRateInput().setTooltip(source.getRateInput().getValueStateText());
-                                return;
-                            }
-                            // 没有日期
-                            if (!(source.getDate() instanceof Date)) {
-                                source.getRateInput().setValueState(sap.ui.core.ValueState.Error);
-                                source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_no_date"));
-                                return;
-                            }
-                            // 查汇率
-                            if (source.loadCurrencyRate instanceof Function) {
-                                source.setRate(0, true);
-                                let done: (result: number | Error) => void = (result) => {
-                                    if (result instanceof Error) {
-                                        source.getRateInput().setValueState(sap.ui.core.ValueState.Error);
-                                        source.getRateInput().setValueStateText(result.message);
-                                    } else {
-                                        source.setRate(result);
-                                        source.getRateInput().setValueState(sap.ui.core.ValueState.Success);
-                                        source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_rate",
-                                            source.getCurrency(), source.getBaseCurrency(),
-                                            data.formatValue(data.Rate, result, "string")
-                                        ));
-                                        source.getRateInput().setTooltip(source.getRateInput().getValueStateText());
-                                    }
-                                };
-                                source.getRateInput().setValueState(sap.ui.core.ValueState.Warning);
-                                source.getRateInput().setValueStateText(ibas.i18n.prop("openui5_currency_rate_settting"));
-                                source.getRateInput().setTooltip(source.getRateInput().getValueStateText());
-                                source.loadCurrencyRate(done);
-                            }
+                        };
+                        const timer = setTimeout(() => done(new Error(ibas.i18n.prop("openui5_currency_rate_timeout"))), CURRENCY_RATE_TIMEOUT);
+                        try {
+                            source.loadCurrencyRate(done);
+                        } catch (error) {
+                            done(error instanceof Error ? error : new Error(String(error)));
                         }
                     });
                 }

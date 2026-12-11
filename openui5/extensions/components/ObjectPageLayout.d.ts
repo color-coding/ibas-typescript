@@ -41,6 +41,9 @@ declare namespace sap {
              * 数据对象页
              */
             class DataObjectPageLayout extends ObjectPageLayout {
+                /** 过滤自动生成的字段。返回 false 时跳过该字段。 */
+                getPropertyFilter(): (property: shell.bo.IBizPropertyInfo) => boolean;
+                setPropertyFilter(value: (property: shell.bo.IBizPropertyInfo) => boolean): this;
                 /**
                  * 获取用户字段模式
                  */
