@@ -16,56 +16,62 @@ namespace shell {
             sap.tnt.NavigationListItem.extend("shell.ui.component.NavigationListSearchItem", {
                 metadata: {
                     properties: {
-                        showSwitch: { type: "boolean", defaultValue: true },
+                        showSwitch: { type: "boolean", defaultValue: true }
                     },
                     events: {
-                        "search": {
+                        search: {
                             parameters: {
                                 searchValue: {
-                                    type: "string",
+                                    type: "string"
                                 }
                             }
                         },
-                        "switch": {
+                        switch: {
                             parameters: {
                                 status: {
-                                    type: "string",
+                                    type: "string"
                                 }
                             }
-                        },
+                        }
                     },
                     aggregations: {
-                        "_searchField": { type: "sap.m.SearchField", multiple: false },
-                        "_switchButton": { type: "sap.m.Button", multiple: false },
-                    },
+                        _searchField: { type: "sap.m.SearchField", multiple: false },
+                        _switchButton: { type: "sap.m.Button", multiple: false }
+                    }
                 },
                 applySettings(this: NavigationListSearchItem): void {
                     (<any>sap.tnt.NavigationListItem.prototype).applySettings.apply(this, arguments);
-                    this.setAggregation("_searchField", new sap.m.SearchField("", {
-                        showSearchButton: true,
-                        search: (oEvent: sap.ui.base.Event) => {
-                            this.fireSearch({ searchValue: oEvent.getParameter("query") });
-                        },
-                    }).addStyleClass("sapMText sapTntNLIText sapMTextNoWrap"));
-                    this.setAggregation("_switchButton", new sap.m.Button("", {
-                        icon: "sap-icon://switch-views",
-                        tooltip: ibas.i18n.prop(["shell_all", "shell_apply"]),
-                        visible: this.getShowSwitch(),
-                        press: (oEvent: sap.ui.base.Event) => {
-                            let source: any = oEvent.getSource();
-                            if (source instanceof sap.m.Button) {
-                                if (source.getIcon() === "sap-icon://switch-views") {
-                                    source.setIcon("sap-icon://switch-classes");
-                                    source.setTooltip(ibas.i18n.prop(["shell_my", "shell_apply"]));
-                                    this.fireSwitch({ status: source.getIcon() });
-                                } else {
-                                    source.setIcon("sap-icon://switch-views");
-                                    source.setTooltip(ibas.i18n.prop(["shell_all", "shell_apply"]));
-                                    this.fireSwitch({ status: source.getIcon() });
+                    this.setAggregation(
+                        "_searchField",
+                        new sap.m.SearchField("", {
+                            showSearchButton: true,
+                            search: (oEvent: sap.ui.base.Event) => {
+                                this.fireSearch({ searchValue: oEvent.getParameter("query") });
+                            }
+                        }).addStyleClass("sapMText sapTntNLIText sapMTextNoWrap")
+                    );
+                    this.setAggregation(
+                        "_switchButton",
+                        new sap.m.Button("", {
+                            icon: "sap-icon://switch-views",
+                            tooltip: ibas.i18n.prop(["shell_all", "shell_apply"]),
+                            visible: this.getShowSwitch(),
+                            press: (oEvent: sap.ui.base.Event) => {
+                                let source: any = oEvent.getSource();
+                                if (source instanceof sap.m.Button) {
+                                    if (source.getIcon() === "sap-icon://switch-views") {
+                                        source.setIcon("sap-icon://switch-classes");
+                                        source.setTooltip(ibas.i18n.prop(["shell_my", "shell_apply"]));
+                                        this.fireSwitch({ status: source.getIcon() });
+                                    } else {
+                                        source.setIcon("sap-icon://switch-views");
+                                        source.setTooltip(ibas.i18n.prop(["shell_all", "shell_apply"]));
+                                        this.fireSwitch({ status: source.getIcon() });
+                                    }
                                 }
                             }
-                        },
-                    }));
+                        })
+                    );
                 },
                 setShowSwitch(this: NavigationListSearchItem, value: boolean): NavigationListSearchItem {
                     let button: any = this.getAggregation("_switchButton");
@@ -166,8 +172,8 @@ namespace shell {
                     rm.close("div");
                 },
                 /** 1.120 */
-                onkeydown(): void { },
-                onkeyup(): void { },
+                onkeydown(): void {},
+                onkeyup(): void {},
                 renderMainElement(oRM: any, oNavigationList: any, sSubtreeId: any): void {
                     const bListExpanded: any = this._isListExpanded(),
                         aItems: any = this._getVisibleItems(this),
@@ -178,9 +184,7 @@ namespace shell {
                         bExpanderVisible: any = !!aItems.length && this.getHasExpander(),
                         bExternalLink: any = this.getHref() && this.getTarget() === "_blank";
 
-                    oRM.openStart("div")
-                        .class("sapTntNLI")
-                        .class("sapTntNLIFirstLevel");
+                    oRM.openStart("div").class("sapTntNLI").class("sapTntNLIFirstLevel");
 
                     if (bDisabled) {
                         oRM.class("sapTntNLIDisabled");
@@ -287,7 +291,8 @@ namespace shell {
 
                     if (bListExpanded) {
                         const oIcon: any = this._getExpandIconControl();
-                        oIcon.setVisible(bExpanderVisible)
+                        oIcon
+                            .setVisible(bExpanderVisible)
                             .setSrc(bExpanded ? COLLAPSE_ICON_SRC : EXPAND_ICON_SRC)
                             .setTooltip(this._getExpandIconTooltip(!bExpanded));
 
@@ -323,44 +328,43 @@ namespace shell {
                     }
                     return this;
                 }
-
             });
 
             sap.m.NavContainer.extend("shell.ui.component.NavContainer", {
                 metadata: {
-                    properties: {
-                    },
-                    events: {
-                    },
-                    aggregations: {
-                    },
+                    properties: {},
+                    events: {},
+                    aggregations: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
+
+            interface RenderingTabContainer extends TabContainer {
+                contentRenderTimer?: number;
+                loadingContent?: sap.m.HBox;
+                navigationTimer?: number;
+            }
 
             sap.m.TabContainer.extend("shell.ui.component.TabContainer", {
                 metadata: {
-                    properties: {
-                    },
+                    properties: {},
                     events: {
-                        "afterNavigate": {
+                        afterNavigate: {
                             parameters: {
                                 from: {
                                     type: sap.ui.core.Control
                                 },
                                 to: {
                                     type: sap.ui.core.Control
-                                },
+                                }
                             }
-                        },
+                        }
                     },
                     aggregations: {
-                        "headerActionSheet": { type: "sap.m.ActionSheet", multiple: false },
-                    },
+                        headerActionSheet: { type: "sap.m.ActionSheet", multiple: false }
+                    }
                 },
-                renderer: {
-                },
+                renderer: {},
                 onBeforeRendering(this: TabContainer): void {
                     let button: any = (<any>this).getAddButton();
                     if (button instanceof sap.m.Button) {
@@ -375,34 +379,70 @@ namespace shell {
                     if (domRef && !domRef.getAttribute("data-ctx-menu-marked")) {
                         domRef.setAttribute("data-ctx-menu-marked", "true");
                         // 右键已选中的tab时，阻止触发重复选中事件
-                        domRef.addEventListener("mousedown", function (event: MouseEvent): void {
-                            if (event.button !== 2) {
-                                return;
-                            }
-                            let oTarget: any = event.target;
-                            let oStripItem: any = oTarget && oTarget.closest ? oTarget.closest(".sapMTabStripItem") : null;
-                            if (oStripItem && oStripItem.classList.contains("sapMTabStripItemSelected")) {
-                                event.stopPropagation();
-                            }
-                        }, true);
+                        domRef.addEventListener(
+                            "mousedown",
+                            function (event: MouseEvent): void {
+                                if (event.button !== 2) {
+                                    return;
+                                }
+                                let oTarget: any = event.target;
+                                let oStripItem: any = oTarget && oTarget.closest ? oTarget.closest(".sapMTabStripItem") : null;
+                                if (oStripItem && oStripItem.classList.contains("sapMTabStripItemSelected")) {
+                                    event.stopPropagation();
+                                }
+                            },
+                            true
+                        );
                     }
                 },
-                _rerenderContent(this: TabContainer, oContent: any): void {
-                    // 重写，复杂界面展示前出现等待框
-                    (<any>sap.m.TabContainer.prototype)._rerenderContent.call(this, [
-                        new sap.m.HBox("", {
-                            fitContainer: true,
-                            justifyContent: sap.m.FlexJustifyContent.Center,
-                            alignItems: sap.m.FlexAlignItems.Center,
-                            renderType: sap.m.FlexRendertype.Bare,
-                            items: [
-                                new sap.m.BusyIndicator()
-                            ]
-                        })
-                    ]);
-                    setTimeout(() => {
-                        (<any>sap.m.TabContainer.prototype)._rerenderContent.apply(this, arguments);
+                _rerenderContent(this: RenderingTabContainer, content: sap.ui.core.Control[]): void {
+                    window.clearTimeout(this.contentRenderTimer);
+                    const render = (<any>sap.m.TabContainer.prototype)._rerenderContent;
+                    if (content?.length) {
+                        if (!this.loadingContent) {
+                            this.loadingContent = new sap.m.HBox("", {
+                                fitContainer: true,
+                                justifyContent: sap.m.FlexJustifyContent.Center,
+                                alignItems: sap.m.FlexAlignItems.Center,
+                                renderType: sap.m.FlexRendertype.Bare,
+                                items: [new sap.m.BusyIndicator()]
+                            });
+                        }
+                        render.call(this, [this.loadingContent]);
+                    }
+                    this.contentRenderTimer = window.setTimeout(() => {
+                        this.contentRenderTimer = undefined;
+                        if (!this.isDestroyed()) {
+                            render.call(this, content?.filter((control) => !control.isDestroyed()) ?? []);
+                        }
                     }, 0);
+                },
+                removeItem(this: TabContainer, value: number | string | sap.m.TabContainerItem): sap.m.TabContainerItem | null {
+                    const items = this.getItems();
+                    const item = typeof value === "number" ? items[value] : items.find((tab) => tab === value || tab.getId() === value);
+                    if (!item) {
+                        return null;
+                    }
+                    // OpenUI5 移出溢出列表的副本时不会销毁它。
+                    const strip = (<any>this)._getTabStrip?.();
+                    const stripItem = (<any>this)._toTabStripItem?.(item);
+                    const overflowItem = stripItem && strip?.getAggregation("_select") ? strip._findSelectItemFromTabStripItem?.(stripItem) : undefined;
+                    try {
+                        return sap.m.TabContainer.prototype.removeItem.call(this, item);
+                    } finally {
+                        if (overflowItem && !overflowItem.getParent() && !overflowItem.isDestroyed()) {
+                            overflowItem.destroy();
+                        }
+                    }
+                },
+                exit(this: RenderingTabContainer): void {
+                    window.clearTimeout(this.contentRenderTimer);
+                    window.clearTimeout(this.navigationTimer);
+                    this.contentRenderTimer = undefined;
+                    this.navigationTimer = undefined;
+                    this.loadingContent?.destroy();
+                    this.loadingContent = undefined;
+                    (<any>sap.m.TabContainer.prototype).exit?.call(this);
                 },
                 addPage(this: TabContainer, container: any): TabContainer {
                     return this.addItem(container);
@@ -410,8 +450,9 @@ namespace shell {
                 getPage(this: TabContainer, id: string): sap.ui.core.Control {
                     let items: sap.m.TabContainerItem[] = this.getItems();
                     for (let item of items) {
-                        if (item.getId() === id) {
-                            return item.getContent()[0];
+                        const page = item.getContent()[0];
+                        if (page && (page.getId() === id || item.getId() === id)) {
+                            return page;
                         }
                     }
                     return null;
@@ -443,37 +484,28 @@ namespace shell {
                     return null;
                 },
                 to(this: TabContainer, id: string): TabContainer {
-                    let items: sap.m.TabContainerItem[] = this.getItems();
-                    if (ibas.objects.isNull(id)) {
-                        if (items.length > 0) {
-                            this.setSelectedItem(items[0]);
-                            return this;
-                        }
-                    }
-                    for (let item of items) {
-                        for (let pItem of item.getContent()) {
-                            if (pItem.getId() === id) {
-                                this.setSelectedItem(item);
-                            }
-                        }
+                    const items = this.getItems();
+                    const target = ibas.objects.isNull(id) ? items[0] : items.find((item) => item.getContent().some((page) => page.getId() === id));
+                    if (target && target.getId() !== this.getSelectedItem()) {
+                        this.setSelectedItem(target);
                     }
                     return this;
                 },
                 back(this: TabContainer, id: string): TabContainer {
                     return this.to(id);
                 },
-                init(this: TabContainer): void {
+                init(this: RenderingTabContainer): void {
                     // 基类初始化
                     (<any>sap.m.TabContainer.prototype).init.apply(this, arguments);
                     // 监听选择事件
-                    this.attachItemSelect(undefined, (event: sap.ui.base.Event) => {
-                        let source: any = event.getSource();
-                        if (source instanceof TabContainer) {
-                            setTimeout(() => {
-                                // 延迟触发事件（等绘制完成）
-                                source.fireAfterNavigate({ toId: source.getSelectedItem() });
-                            }, 100);
-                        }
+                    this.attachItemSelect(undefined, () => {
+                        window.clearTimeout(this.navigationTimer);
+                        this.navigationTimer = window.setTimeout(() => {
+                            this.navigationTimer = undefined;
+                            if (!this.isDestroyed()) {
+                                this.fireEvent("afterNavigate", { toId: this.getSelectedItem() });
+                            }
+                        }, 100);
                     });
                     // 监听右键菜单
                     this.attachBrowserEvent("contextmenu", function (this: TabContainer, oEvent: any): void {
