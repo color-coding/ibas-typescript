@@ -45,7 +45,7 @@ namespace shell {
             /** 消息数量 */
             const _MESSAGE_COUNT: number = ibas.config.get(CONFIG_ITEM_MAX_MESSAGE_COUNT, 50);
             /** 快捷键映射 */
-            const shortcutKeyMap: Map<number, number> = function (): Map<number, number> {
+            const shortcutKeyMap: Map<number, number> = (function (): Map<number, number> {
                 let keyMap: Map<number, number> = new Map<number, number>();
                 for (let item of ibas.config.get(CONFIG_ITEM_SHORTCUT_KEY_MAPPING, "")?.split(ibas.DATA_SEPARATOR)) {
                     if (ibas.strings.count(item, ":") !== 1) {
@@ -55,9 +55,7 @@ namespace shell {
                     keyMap.set(ibas.numbers.valueOf(keys[0]), ibas.numbers.valueOf(keys[1]));
                 }
                 return keyMap;
-            }();
-            /** 模块时间 */
-            let _MODULE_TIME: number = undefined;
+            })();
             const UI_MAIN_MENU: string = "__UI_MAIN_MENU";
             const UI_MAIN_BACK: string = "__UI_MAIN_BACK";
             const UI_MAIN_TITLE: string = "__UI_MAIN_TITLE";
@@ -109,6 +107,7 @@ namespace shell {
              * 视图-中心
              */
             export class CenterView extends ibas.View implements app.ICenterView {
+                private moduleSortTimer?: number;
                 /** 激活帮助 */
                 helpEvent: Function;
                 /** 激活关于 */
@@ -122,7 +121,7 @@ namespace shell {
                     this.userNavigationList = new sap.tnt.NavigationList();
                     this.messageHistory = new sap.m.MessagePopover("", {
                         initiallyExpanded: false,
-                        placement: sap.m.VerticalPlacementType.Top,
+                        placement: sap.m.VerticalPlacementType.Top
                     });
                     this.mainHeader = new sap.tnt.ToolHeader("", {
                         content: [
@@ -162,7 +161,7 @@ namespace shell {
                                 layoutData: new sap.m.OverflowToolbarLayoutData("", {
                                     priority: sap.m.OverflowToolbarPriority.NeverOverflow
                                 }),
-                                textAlign: sap.ui.core.TextAlign.Left,
+                                textAlign: sap.ui.core.TextAlign.Left
                             }),
                             // 分隔符
                             new sap.m.ToolbarSpacer("", {}),
@@ -172,9 +171,12 @@ namespace shell {
                                 tooltip: this.title,
                                 type: sap.m.ButtonType.Transparent,
                                 width: "auto",
-                                text: ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE ? "" :
-                                    ibas.strings.isEmpty(ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_NAME)) ?
-                                        ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_CODE) : ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_NAME),
+                                text:
+                                    ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE
+                                        ? ""
+                                        : ibas.strings.isEmpty(ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_NAME))
+                                          ? ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_CODE)
+                                          : ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_NAME),
                                 icon: ibas.config.get(ibas.CONFIG_ITEM_OFFLINE_MODE) ? "sap-icon://appear-offline" : "sap-icon://donut-chart",
                                 layoutData: new sap.m.OverflowToolbarLayoutData("", {
                                     priority: sap.m.OverflowToolbarPriority.NeverOverflow
@@ -213,17 +215,19 @@ namespace shell {
                                             })
                                         ]
                                     });
+                                    event.getSource().addDependent(popover);
+                                    popover.attachEventOnce("afterClose", undefined, () => popover.destroy());
                                     popover.addStyleClass("sapMOTAPopover sapTntToolHeaderPopover");
                                     popover.openBy(event.getSource(), true);
                                 }
-                            }),
+                            })
                         ]
                     });
                     this.navigation = new sap.tnt.SideNavigation("", {
                         item: this.systemNavigationList,
                         fixedItem: new sap.tnt.NavigationList("", {
                             items: [
-                                this.switchNavigationItem = new component.NavigationListSearchItem("", {
+                                (this.switchNavigationItem = new component.NavigationListSearchItem("", {
                                     text: ibas.i18n.prop(["shell_query", "shell_apply"]),
                                     icon: "sap-icon://browse-folder",
                                     select(event: sap.ui.base.Event): void {
@@ -233,35 +237,38 @@ namespace shell {
                                     },
                                     search(event: sap.ui.base.Event): void {
                                         let searchText: string = event.getParameter("searchValue");
-                                        that.navigation.getItem().getItems().forEach((item) => {
-                                            if (item.getVisible() === false) {
-                                                item.setVisible(true);
-                                            }
-                                            item.setExpanded(false);
-                                            let visible: boolean = false;
-                                            item.getItems().forEach((sItem) => {
-                                                if (sItem.getVisible() === false) {
-                                                    sItem.setVisible(true);
+                                        that.navigation
+                                            .getItem()
+                                            .getItems()
+                                            .forEach((item) => {
+                                                if (item.getVisible() === false) {
+                                                    item.setVisible(true);
                                                 }
-                                                if (!ibas.strings.isEmpty(searchText)) {
-                                                    if (sItem.getText().indexOf(searchText) < 0) {
-                                                        sItem.setVisible(false);
-                                                        return;
-                                                    }
-                                                    item.setExpanded(true);
-                                                }
-                                                visible = true;
-                                            });
-                                            if (!ibas.strings.isEmpty(searchText) && item.getText().indexOf(searchText) >= 0) {
-                                                visible = true;
+                                                item.setExpanded(false);
+                                                let visible: boolean = false;
                                                 item.getItems().forEach((sItem) => {
                                                     if (sItem.getVisible() === false) {
                                                         sItem.setVisible(true);
                                                     }
+                                                    if (!ibas.strings.isEmpty(searchText)) {
+                                                        if (sItem.getText().indexOf(searchText) < 0) {
+                                                            sItem.setVisible(false);
+                                                            return;
+                                                        }
+                                                        item.setExpanded(true);
+                                                    }
+                                                    visible = true;
                                                 });
-                                            }
-                                            item.setVisible(visible);
-                                        });
+                                                if (!ibas.strings.isEmpty(searchText) && item.getText().indexOf(searchText) >= 0) {
+                                                    visible = true;
+                                                    item.getItems().forEach((sItem) => {
+                                                        if (sItem.getVisible() === false) {
+                                                            sItem.setVisible(true);
+                                                        }
+                                                    });
+                                                }
+                                                item.setVisible(visible);
+                                            });
                                     },
                                     showSwitch: false,
                                     switch(event: sap.ui.base.Event): void {
@@ -285,250 +292,224 @@ namespace shell {
                                             }
                                         }
                                     }
-                                }),
+                                })),
                                 new sap.tnt.NavigationListItem("", {
                                     text: ibas.i18n.prop("shell_messages_history"),
                                     icon: "sap-icon://message-popup",
                                     select(event: sap.ui.base.Event): void {
                                         that.messageHistory.openBy(<any>event.getSource());
                                     }
-                                }),
-                            ],
+                                })
+                            ]
                         })
                     });
                     // 视图容器
                     let viewContainer: string = ibas.config.get(
-                        ibas.strings.format(CONFIG_ITEM_VIEW_CONTAINER_ON_PLANTFORM,
-                            ibas.enums.toString(ibas.emPlantform, ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM))));
+                        ibas.strings.format(CONFIG_ITEM_VIEW_CONTAINER_ON_PLANTFORM, ibas.enums.toString(ibas.emPlantform, ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM)))
+                    );
                     if (ibas.strings.isEmpty(viewContainer)) {
                         viewContainer = ibas.config.get(CONFIG_ITEM_VIEW_CONTAINER);
                     }
-                    return this.mainPage = new sap.tnt.ToolPage("", {
+                    return (this.mainPage = new sap.tnt.ToolPage("", {
                         sideExpanded: !ibas.config.get(CONFIG_ITEM_SHRINK_FUNCTION_LIST, true),
+                        dependents: [this.messageHistory],
                         header: this.mainHeader,
                         sideContent: this.navigation,
                         mainContents: [
-                            this.pageContainer = ibas.strings.equalsIgnoreCase("tab", viewContainer)
+                            (this.pageContainer = ibas.strings.equalsIgnoreCase("tab", viewContainer)
                                 ? new component.TabContainer("", {
-                                    showAddNewButton: true,
-                                    items: [
-                                        new sap.m.TabContainerItem("", {
-                                            icon: "sap-icon://hello-world",
-                                            name: ibas.i18n.prop("shell_app_welcome"),
-                                            content: [
-                                                this.drawWelcomePage()
-                                            ]
-                                        })
-                                    ],
-                                    headerActionSheet: new sap.m.ActionSheet("", {
-                                        buttons: [
-                                            new sap.m.Button("", {
-                                                icon: "sap-icon://collapse-group",
-                                                text: ibas.i18n.prop("shell_close_view"),
-                                                type: sap.m.ButtonType.Transparent,
-                                                press: function (): void {
-                                                    let currentPage: any = that.pageContainer.getCurrentPage();
-                                                    let vItem: any = sap.extension.customdatas.getView(currentPage);
-                                                    if (vItem instanceof ibas.View) {
-                                                        ibas.Application.prototype.close.apply(vItem.application);
-                                                    }
-                                                }
-                                            }),
-                                            new sap.m.Button("", {
-                                                icon: "sap-icon://source-code",
-                                                text: ibas.i18n.prop("shell_close_other_views"),
-                                                type: sap.m.ButtonType.Transparent,
-                                                press: function (): void {
-                                                    let currentPage: any = that.pageContainer.getCurrentPage();
-                                                    for (let item of that.pageContainer.getPages()) {
-                                                        if (item === currentPage) {
-                                                            continue;
-                                                        }
-                                                        let vItem: any = sap.extension.customdatas.getView(item);
-                                                        if (vItem instanceof ibas.View) {
-                                                            ibas.Application.prototype.close.apply(vItem.application);
-                                                        }
-                                                    }
-                                                }
-                                            }),
-                                            new sap.m.Button("", {
-                                                icon: "sap-icon://close-command-field",
-                                                text: ibas.i18n.prop("shell_close_left_views"),
-                                                type: sap.m.ButtonType.Transparent,
-                                                press: function (): void {
-                                                    let currentPage: any = that.pageContainer.getCurrentPage();
-                                                    for (let item of that.pageContainer.getPages()) {
-                                                        if (item === currentPage) {
-                                                            break;
-                                                        }
-                                                        let vItem: any = sap.extension.customdatas.getView(item);
-                                                        if (vItem instanceof ibas.View) {
-                                                            ibas.Application.prototype.close.apply(vItem.application);
-                                                        }
-                                                    }
-                                                }
-                                            }),
-                                            new sap.m.Button("", {
-                                                icon: "sap-icon://open-command-field",
-                                                text: ibas.i18n.prop("shell_close_right_views"),
-                                                type: sap.m.ButtonType.Transparent,
-                                                press: function (): void {
-                                                    let currentPage: any = that.pageContainer.getCurrentPage();
-                                                    for (let item of that.pageContainer.getPages()) {
-                                                        if (item === currentPage) {
-                                                            currentPage = null;
-                                                            continue;
-                                                        }
-                                                        if (currentPage !== null) {
-                                                            continue;
-                                                        }
-                                                        let vItem: any = sap.extension.customdatas.getView(item);
-                                                        if (vItem instanceof ibas.View) {
-                                                            ibas.Application.prototype.close.apply(vItem.application);
-                                                        }
-                                                    }
-                                                }
-                                            }),
-                                        ]
-                                    }),
-                                    itemClose(event: sap.ui.base.Event): void {
-                                        let source: any = event.getSource();
-                                        if (source instanceof sap.m.TabContainer) {
-                                            let page: any = event.getParameter("item");
-                                            if (page instanceof sap.m.TabContainerItem) {
-                                                page = page.getContent()[0];
-                                            }
-                                            let view: any = sap.extension.customdatas.getView(page);
-                                            if (view instanceof ibas.View) {
-                                                view.closeEvent.apply(view.application);
-                                                event.cancelBubble();
-                                                event.preventDefault();
-                                            } else {
-                                                event.cancelBubble();
-                                                event.preventDefault();
-                                            }
-                                        }
-                                    },
-                                    itemSelect(event: sap.ui.base.Event): void {
-                                        let source: any = event.getSource();
-                                        if (source instanceof sap.m.TabContainer) {
-                                            let page: any = event.getParameter("item");
-                                            if (page instanceof sap.m.TabContainerItem) {
-                                                page = page.getContent()[0];
-                                            }
-                                            if (page instanceof sap.m.Page) {
-                                                // 切换hash值
-                                                let hash: string = sap.extension.customdatas.getHash(page);
-                                                if (typeof hash === "string") {
-                                                    if (!(ibas.strings.equals(hash, window.location.hash))) {
-                                                        window.history.replaceState(null, null, hash);
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    },
-                                    addNewButtonPress(event: sap.ui.base.Event): void {
-                                        let source: any = event.getSource();
-                                        if (source instanceof component.TabContainer) {
-                                            let pages: any[] = source.getPages().reverse();
-                                            if (!(pages.length > 1)) {
-                                                return;
-                                            }
-                                            that.showMessageBox({
-                                                title: that.title,
-                                                type: ibas.emMessageType.QUESTION,
-                                                message: ibas.i18n.prop(["shell_close_all_views", "shell_continue"]),
-                                                actions: [
-                                                    ibas.emMessageAction.YES,
-                                                    ibas.emMessageAction.NO,
-                                                ],
-                                                onCompleted(oAction: any): void {
-                                                    if (oAction !== ibas.emMessageAction.YES) {
-                                                        return;
-                                                    }
-                                                    for (let item of pages) {
-                                                        let vItem: any = sap.extension.customdatas.getView(item);
-                                                        if (vItem instanceof ibas.View) {
-                                                            ibas.Application.prototype.close.apply(vItem.application);
-                                                        }
-                                                    }
-                                                }
-                                            });
-                                        }
-                                    }
-                                }).to(undefined) : new component.NavContainer("", {
-                                    autoFocus: false,
-                                    pages: [
-                                        this.drawWelcomePage()
-                                    ],
-                                    afterNavigate(event: sap.ui.base.Event): void {
-                                        let source: any = event.getSource();
-                                        if (source instanceof sap.m.NavContainer) {
-                                            let page: any = source.getCurrentPage();
-                                            if (page instanceof sap.m.Page) {
-                                                if (page.getShowHeader() === false && page.getCustomData().length > 0) {
-                                                    // 全屏模式
-                                                    let title: any = sap.ui.getCore().byId(UI_MAIN_TITLE);
-                                                    if (title instanceof sap.m.Title) {
-                                                        title.setVisible(true);
-                                                        title.setText(page.getTitle());
-                                                    }
-                                                    let button: any = sap.ui.getCore().byId(UI_MAIN_BACK);
-                                                    if (button instanceof sap.m.Button) {
-                                                        button.setVisible(true);
-                                                    }
-                                                    if (that.mainPage.getSideExpanded() === false && ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE) {
-                                                        // 手机模式，全屏时隐藏menu按钮
-                                                        let button: any = sap.ui.getCore().byId(UI_MAIN_MENU);
-                                                        if (button instanceof sap.m.Button) {
-                                                            button.setVisible(false);
-                                                        }
-                                                    }
-                                                }
-                                                // 切换hash值
-                                                let hash: string = sap.extension.customdatas.getHash(page);
-                                                if (typeof hash === "string") {
-                                                    if (!(ibas.strings.equals(hash, window.location.hash))) {
-                                                        window.history.replaceState(null, null, hash);
-                                                    }
-                                                }
-                                                // 手机平台时，自动收缩功能菜单
-                                                if (ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE) {
-                                                    if (that.mainPage.getSideExpanded()) {
-                                                        that.mainPage.setSideExpanded(!that.mainPage.getSideExpanded());
-                                                    }
-                                                }
-                                            } else if (page instanceof sap.m.MessagePage) {
-                                                let button: any = sap.ui.getCore().byId(UI_MAIN_MENU);
-                                                if (button instanceof sap.m.Button) {
-                                                    button.setVisible(true);
-                                                }
-                                                let title: any = sap.ui.getCore().byId(UI_MAIN_TITLE);
-                                                if (title instanceof sap.m.Title) {
-                                                    title.setVisible(false);
-                                                    title.setText(null);
-                                                }
-                                                button = sap.ui.getCore().byId(UI_MAIN_BACK);
-                                                if (button instanceof sap.m.Button) {
-                                                    button.setVisible(false);
-                                                }
-                                                // 切换hash值
-                                                window.history.replaceState(null, null, "#");
-                                            }
-                                        }
-                                    },
-                                }),
-                            this.messageStrip = new sap.extension.m.MessageStrip("", {
+                                      showAddNewButton: true,
+                                      items: [
+                                          new sap.m.TabContainerItem("", {
+                                              icon: "sap-icon://hello-world",
+                                              name: ibas.i18n.prop("shell_app_welcome"),
+                                              content: [this.drawWelcomePage()]
+                                          })
+                                      ],
+                                      headerActionSheet: new sap.m.ActionSheet("", {
+                                          buttons: [
+                                              new sap.m.Button("", {
+                                                  icon: "sap-icon://collapse-group",
+                                                  text: ibas.i18n.prop("shell_close_view"),
+                                                  type: sap.m.ButtonType.Transparent,
+                                                  press: function (): void {
+                                                      let currentPage: any = that.pageContainer.getCurrentPage();
+                                                      that.requestViewClose(currentPage);
+                                                  }
+                                              }),
+                                              new sap.m.Button("", {
+                                                  icon: "sap-icon://source-code",
+                                                  text: ibas.i18n.prop("shell_close_other_views"),
+                                                  type: sap.m.ButtonType.Transparent,
+                                                  press: function (): void {
+                                                      let currentPage: any = that.pageContainer.getCurrentPage();
+                                                      for (let item of that.pageContainer.getPages()) {
+                                                          if (item === currentPage) {
+                                                              continue;
+                                                          }
+                                                          that.requestViewClose(item);
+                                                      }
+                                                  }
+                                              }),
+                                              new sap.m.Button("", {
+                                                  icon: "sap-icon://close-command-field",
+                                                  text: ibas.i18n.prop("shell_close_left_views"),
+                                                  type: sap.m.ButtonType.Transparent,
+                                                  press: function (): void {
+                                                      let currentPage: any = that.pageContainer.getCurrentPage();
+                                                      for (let item of that.pageContainer.getPages()) {
+                                                          if (item === currentPage) {
+                                                              break;
+                                                          }
+                                                          that.requestViewClose(item);
+                                                      }
+                                                  }
+                                              }),
+                                              new sap.m.Button("", {
+                                                  icon: "sap-icon://open-command-field",
+                                                  text: ibas.i18n.prop("shell_close_right_views"),
+                                                  type: sap.m.ButtonType.Transparent,
+                                                  press: function (): void {
+                                                      let currentPage: any = that.pageContainer.getCurrentPage();
+                                                      for (let item of that.pageContainer.getPages()) {
+                                                          if (item === currentPage) {
+                                                              currentPage = null;
+                                                              continue;
+                                                          }
+                                                          if (currentPage !== null) {
+                                                              continue;
+                                                          }
+                                                          that.requestViewClose(item);
+                                                      }
+                                                  }
+                                              })
+                                          ]
+                                      }),
+                                      itemClose(event: sap.ui.base.Event): void {
+                                          let source: any = event.getSource();
+                                          if (source instanceof sap.m.TabContainer) {
+                                              let page: any = event.getParameter("item");
+                                              if (page instanceof sap.m.TabContainerItem) {
+                                                  page = page.getContent()[0];
+                                              }
+                                              event.cancelBubble();
+                                              event.preventDefault();
+                                              that.requestViewClose(page);
+                                          }
+                                      },
+                                      itemSelect(event: sap.ui.base.Event): void {
+                                          let source: any = event.getSource();
+                                          if (source instanceof sap.m.TabContainer) {
+                                              let page: any = event.getParameter("item");
+                                              if (page instanceof sap.m.TabContainerItem) {
+                                                  page = page.getContent()[0];
+                                              }
+                                              if (page instanceof sap.m.Page) {
+                                                  // 切换hash值
+                                                  let hash: string = sap.extension.customdatas.getHash(page);
+                                                  if (typeof hash === "string") {
+                                                      if (!ibas.strings.equals(hash, window.location.hash)) {
+                                                          window.history.replaceState(null, null, hash);
+                                                      }
+                                                  }
+                                              }
+                                          }
+                                      },
+                                      addNewButtonPress(event: sap.ui.base.Event): void {
+                                          let source: any = event.getSource();
+                                          if (source instanceof component.TabContainer) {
+                                              let pages: any[] = source.getPages().reverse();
+                                              if (!(pages.length > 1)) {
+                                                  return;
+                                              }
+                                              that.showMessageBox({
+                                                  title: that.title,
+                                                  type: ibas.emMessageType.QUESTION,
+                                                  message: ibas.i18n.prop(["shell_close_all_views", "shell_continue"]),
+                                                  actions: [ibas.emMessageAction.YES, ibas.emMessageAction.NO],
+                                                  onCompleted(oAction: any): void {
+                                                      if (oAction !== ibas.emMessageAction.YES) {
+                                                          return;
+                                                      }
+                                                      for (let item of pages) {
+                                                          that.requestViewClose(item);
+                                                      }
+                                                  }
+                                              });
+                                          }
+                                      }
+                                  }).to(undefined)
+                                : new component.NavContainer("", {
+                                      autoFocus: false,
+                                      pages: [this.drawWelcomePage()],
+                                      afterNavigate(event: sap.ui.base.Event): void {
+                                          let source: any = event.getSource();
+                                          if (source instanceof sap.m.NavContainer) {
+                                              let page: any = source.getCurrentPage();
+                                              if (page instanceof sap.m.Page) {
+                                                  if (page.getShowHeader() === false && page.getCustomData().length > 0) {
+                                                      // 全屏模式
+                                                      let title: any = sap.ui.getCore().byId(UI_MAIN_TITLE);
+                                                      if (title instanceof sap.m.Title) {
+                                                          title.setVisible(true);
+                                                          title.setText(page.getTitle());
+                                                      }
+                                                      let button: any = sap.ui.getCore().byId(UI_MAIN_BACK);
+                                                      if (button instanceof sap.m.Button) {
+                                                          button.setVisible(true);
+                                                      }
+                                                      if (that.mainPage.getSideExpanded() === false && ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE) {
+                                                          // 手机模式，全屏时隐藏menu按钮
+                                                          let button: any = sap.ui.getCore().byId(UI_MAIN_MENU);
+                                                          if (button instanceof sap.m.Button) {
+                                                              button.setVisible(false);
+                                                          }
+                                                      }
+                                                  }
+                                                  // 切换hash值
+                                                  let hash: string = sap.extension.customdatas.getHash(page);
+                                                  if (typeof hash === "string") {
+                                                      if (!ibas.strings.equals(hash, window.location.hash)) {
+                                                          window.history.replaceState(null, null, hash);
+                                                      }
+                                                  }
+                                                  // 手机平台时，自动收缩功能菜单
+                                                  if (ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE) {
+                                                      if (that.mainPage.getSideExpanded()) {
+                                                          that.mainPage.setSideExpanded(!that.mainPage.getSideExpanded());
+                                                      }
+                                                  }
+                                              } else if (page instanceof sap.m.MessagePage) {
+                                                  let button: any = sap.ui.getCore().byId(UI_MAIN_MENU);
+                                                  if (button instanceof sap.m.Button) {
+                                                      button.setVisible(true);
+                                                  }
+                                                  let title: any = sap.ui.getCore().byId(UI_MAIN_TITLE);
+                                                  if (title instanceof sap.m.Title) {
+                                                      title.setVisible(false);
+                                                      title.setText(null);
+                                                  }
+                                                  button = sap.ui.getCore().byId(UI_MAIN_BACK);
+                                                  if (button instanceof sap.m.Button) {
+                                                      button.setVisible(false);
+                                                  }
+                                                  // 切换hash值
+                                                  window.history.replaceState(null, null, "#");
+                                              }
+                                          }
+                                      }
+                                  })),
+                            (this.messageStrip = new sap.extension.m.MessageStrip("", {
                                 showIcon: true,
                                 visible: false,
                                 showCloseButton: true,
                                 autoClosing: 3,
                                 position: "absolute",
                                 positionLeft: "10px",
-                                positionBottom: "5px",
-                            })
+                                positionBottom: "5px"
+                            }))
                         ]
-                    });
+                    }));
                 }
                 /** 页面 */
                 private mainPage: sap.tnt.ToolPage;
@@ -549,6 +530,12 @@ namespace shell {
                 /** 切换项 */
                 private switchNavigationItem: component.NavigationListSearchItem;
 
+                private requestViewClose(page: sap.ui.core.Element): void {
+                    const view = sap.extension.customdatas.getView(page);
+                    if (view instanceof ibas.View && view.closeEvent instanceof Function) {
+                        view.closeEvent.apply(view.application);
+                    }
+                }
                 /** 创建窗体容器页 */
                 protected drawPage(view: ibas.IView): sap.m.Page {
                     let page: sap.m.Page = new sap.m.Page("", {
@@ -559,19 +546,19 @@ namespace shell {
                             new sap.ui.core.CustomData("", {
                                 key: sap.extension.customdatas.UI_DATA_KEY_VIEW,
                                 value: view,
-                                writeToDom: false,
+                                writeToDom: false
                             }),
                             new sap.ui.core.CustomData("", {
                                 key: sap.extension.customdatas.UI_DATA_KEY_HASH,
                                 value: window.location.hash,
-                                writeToDom: false,
+                                writeToDom: false
                             })
                         ]
                     });
                     // 全屏，当前平台
                     let fullScreen: boolean = ibas.config.get(
-                        ibas.strings.format(CONFIG_ITEM_FULL_SCREEN_ON_PLANTFORM,
-                            ibas.enums.toString(ibas.emPlantform, ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM))));
+                        ibas.strings.format(CONFIG_ITEM_FULL_SCREEN_ON_PLANTFORM, ibas.enums.toString(ibas.emPlantform, ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM)))
+                    );
                     // 全屏，整体
                     if (ibas.objects.isNull(fullScreen)) {
                         fullScreen = ibas.config.get(CONFIG_ITEM_FULL_SCREEN, false);
@@ -582,53 +569,51 @@ namespace shell {
                     } else {
                         // 非全屏
                         // 退出钮
-                        page.addHeaderContent(new sap.m.Button("", {
-                            icon: "sap-icon://inspect-down",
-                            tooltip: new sap.extension.m.RichTooltip("", {
-                                width: "auto",
-                                content: [
-                                    new sap.m.MessageStrip("", {
-                                        link: new sap.m.Link("", {
-                                            text: ibas.i18n.prop("shell_close_all_views"),
-                                            press: function (): void {
-                                                let container: any = page.getParent();
-                                                if (container instanceof sap.m.NavContainer) {
-                                                    let pages: any[] = container.getPages().reverse();
-                                                    for (let item of pages) {
-                                                        let vItem: any = sap.extension.customdatas.getView(item);
-                                                        if (vItem instanceof ibas.View) {
-                                                            ibas.Application.prototype.close.apply(vItem.application);
+                        page.addHeaderContent(
+                            new sap.m.Button("", {
+                                icon: "sap-icon://inspect-down",
+                                tooltip: new sap.extension.m.RichTooltip("", {
+                                    width: "auto",
+                                    content: [
+                                        new sap.m.MessageStrip("", {
+                                            link: new sap.m.Link("", {
+                                                text: ibas.i18n.prop("shell_close_all_views"),
+                                                press: (): void => {
+                                                    let container: any = page.getParent();
+                                                    if (container instanceof sap.m.NavContainer) {
+                                                        let pages: any[] = container.getPages().reverse();
+                                                        for (let item of pages) {
+                                                            this.requestViewClose(item);
                                                         }
                                                     }
                                                 }
-                                            }
-                                        }),
-                                        type: sap.ui.core.MessageType.Warning,
-                                        showCloseButton: false,
-                                        showIcon: true,
-                                    })
-                                ]
-                            }),
-                            type: sap.m.ButtonType.Transparent,
-                            press: function (): void {
-                                if (view.closeEvent instanceof Function) {
-                                    if (view instanceof ibas.View) {
-                                        view.closeEvent.apply(view.application);
-                                    } else {
-                                        view.closeEvent();
+                                            }),
+                                            type: sap.ui.core.MessageType.Warning,
+                                            showCloseButton: false,
+                                            showIcon: true
+                                        })
+                                    ]
+                                }),
+                                type: sap.m.ButtonType.Transparent,
+                                press: function (): void {
+                                    if (view.closeEvent instanceof Function) {
+                                        if (view instanceof ibas.View) {
+                                            view.closeEvent.apply(view.application);
+                                        } else {
+                                            view.closeEvent();
+                                        }
                                     }
                                 }
-                            },
-                        }));
+                            })
+                        );
                         // 接管title属性定义
-                        Object.defineProperty(view, "title", {
-                            get: function (): string {
-                                return page.getTitle();
-                            },
-                            set: function (value: string): void {
-                                page.setTitle(value);
-                            }
-                        });
+                        if (!(this.pageContainer instanceof sap.m.TabContainer)) {
+                            Object.defineProperty(view, "title", {
+                                configurable: true,
+                                get: () => page.getTitle(),
+                                set: (value: string) => page.setTitle(value)
+                            });
+                        }
                     }
                     return page;
                 }
@@ -655,19 +640,20 @@ namespace shell {
                     let welcomeDescription: string = ibas.config.get(CONFIG_ITEM_WELCOME_PAGE_DESCRIPTION);
 
                     let viewContent: any = new sap.m.MessagePage("", {
-                        text: ibas.i18n.prop("shell_welcome_page",
-                            name, ibas.config.get(app.CONFIG_ITEM_APPLICATION_NAME, ibas.i18n.prop("shell_name"))),
-                        customDescription: !ibas.strings.isEmpty(welcomeDescription) ? undefined : new sap.m.Link("", {
-                            target: "_blank",
-                            text: ibas.config.get(CONFIG_ITEM_WELCOME_PAGE_URL),
-                            href: ibas.config.get(CONFIG_ITEM_WELCOME_PAGE_URL)
-                        }),
+                        text: ibas.i18n.prop("shell_welcome_page", name, ibas.config.get(app.CONFIG_ITEM_APPLICATION_NAME, ibas.i18n.prop("shell_name"))),
+                        customDescription: !ibas.strings.isEmpty(welcomeDescription)
+                            ? undefined
+                            : new sap.m.Link("", {
+                                  target: "_blank",
+                                  text: ibas.config.get(CONFIG_ITEM_WELCOME_PAGE_URL),
+                                  href: ibas.config.get(CONFIG_ITEM_WELCOME_PAGE_URL)
+                              }),
                         enableFormattedText: true,
                         description: welcomeDescription,
                         showHeader: false,
                         showNavButton: false,
                         icon: welcomeImage,
-                        textDirection: sap.ui.core.TextDirection.Inherit,
+                        textDirection: sap.ui.core.TextDirection.Inherit
                     });
                     return viewContent;
                 }
@@ -678,11 +664,14 @@ namespace shell {
                         return ibas.businessobjects.describe(value);
                     });
                     let uiType: sap.ui.core.MessageType = openui5.utils.toMessageType(type);
-                    this.messageHistory.insertItem(new sap.m.MessagePopoverItem("", {
-                        type: uiType,
-                    }).setTitle(message), 0);
+                    this.messageHistory.insertItem(
+                        new sap.m.MessagePopoverItem("", {
+                            type: uiType
+                        }).setTitle(message),
+                        0
+                    );
                     if (this.messageHistory.getItems().length > _MESSAGE_COUNT) {
-                        this.messageHistory.removeItem(this.messageHistory.getItems().length - 1);
+                        this.messageHistory.removeItem(this.messageHistory.getItems().length - 1)?.destroy();
                     }
                     // 视图没有显示，则不显示消息
                     if (this.isDisplayed === false) {
@@ -699,29 +688,32 @@ namespace shell {
                         onCompleted: caller.onCompleted,
                         details: caller.details,
                         latencyTime: caller.latencyTime,
-                        initialFocus: caller.initialFocus,
+                        initialFocus: caller.initialFocus
                     });
                 }
                 /** 显示模块 */
                 showModule(module: ibas.IModuleConsole): void {
                     let nvList: sap.tnt.NavigationList = this.systemNavigationList;
-                    nvList.addItem(new sap.tnt.NavigationListItem("", {
-                        key: module.name,
-                        text: module.description,
-                        icon: module.icon,
-                        expanded: false,
-                        visible: !ibas.config.get(CONFIG_ITEM_HIDE_NO_FUNCTION_MODULE, true),
-                        select(): void {
-                            // 展开菜单
-                            this.setExpanded(!this.getExpanded());
-                        }
-                    }));
+                    nvList.addItem(
+                        new sap.tnt.NavigationListItem("", {
+                            key: module.name,
+                            text: module.description,
+                            icon: module.icon,
+                            expanded: false,
+                            visible: !ibas.config.get(CONFIG_ITEM_HIDE_NO_FUNCTION_MODULE, true),
+                            select(): void {
+                                // 展开菜单
+                                this.setExpanded(!this.getExpanded());
+                            }
+                        })
+                    );
                     // 计算模块位置并添加
-                    if (ibas.objects.isNull(_MODULE_TIME)) {
-                        _MODULE_TIME = ibas.dates.now().getTime();
-                        setTimeout(() => {
-                            // 重置
-                            _MODULE_TIME = undefined;
+                    if (this.moduleSortTimer === undefined) {
+                        this.moduleSortTimer = window.setTimeout(() => {
+                            this.moduleSortTimer = undefined;
+                            if (nvList.isDestroyed()) {
+                                return;
+                            }
                             this.showStatusMessage(ibas.emMessageType.INFORMATION, ibas.i18n.prop("shell_sorting_modules"));
                             let items: ibas.ArrayList<any> = new ibas.ArrayList<any>();
                             items.add(nvList.getItems());
@@ -729,11 +721,9 @@ namespace shell {
                             items = items.sort((c, b): number => {
                                 return c.getKey().localeCompare(b.getKey());
                             });
-                            if (ibas.objects.isNull(_MODULE_TIME)) {
-                                nvList.removeAllItems();
-                                for (let item of items) {
-                                    nvList.addItem(item);
-                                }
+                            nvList.removeAllItems();
+                            for (let item of items) {
+                                nvList.addItem(item);
                             }
                         }, _STATUS_DELAY / 2);
                     }
@@ -755,13 +745,15 @@ namespace shell {
                     if (nvItem.getVisible() === false) {
                         nvItem.setVisible(true);
                     }
-                    nvItem.addItem(new sap.tnt.NavigationListItem("", {
-                        key: func.id,
-                        text: func.description,
-                        select(this: sap.tnt.NavigationListItem): void {
-                            ibas.urls.changeHash(ibas.strings.format("{0}{1}", ibas.URL_HASH_SIGN_FUNCTIONS, this.getKey()));
-                        }
-                    }));
+                    nvItem.addItem(
+                        new sap.tnt.NavigationListItem("", {
+                            key: func.id,
+                            text: func.description,
+                            select(this: sap.tnt.NavigationListItem): void {
+                                ibas.urls.changeHash(ibas.strings.format("{0}{1}", ibas.URL_HASH_SIGN_FUNCTIONS, this.getKey()));
+                            }
+                        })
+                    );
                 }
                 /** 设置忙状态 */
                 busyView(view: ibas.IView, busy: boolean, msg: string): any {
@@ -853,15 +845,12 @@ namespace shell {
                             }
                             view.id = container.getId();
                             // 页面显示后，设置焦点。仅一次，避免回跳页面
+                            const pageId = view.id;
+                            const selector =
+                                view instanceof ibas.BOEditView ? ".sapMInputBase" : view instanceof ibas.BOViewView ? ".sapUxAPObjectPageHeaderNavigation" : ".sapMPageSubHeader";
                             this.pageContainer.attachEventOnce("afterNavigate", undefined, function (): void {
-                                let focusId: string = null;
-                                if (view instanceof ibas.BOEditView) {
-                                    focusId = (<any>container).$().find(".sapMInputBase")?.firstFocusableDomRef()?.id?.split("-")[0];
-                                } else if (view instanceof ibas.BOViewView) {
-                                    focusId = (<any>container).$().find(".sapUxAPObjectPageHeaderNavigation")?.firstFocusableDomRef()?.id?.split("-")[0];
-                                } else {
-                                    focusId = (<any>container).$().find(".sapMPageSubHeader")?.firstFocusableDomRef()?.id?.split("-")[0];
-                                }
+                                const page = sap.ui.getCore().byId(pageId);
+                                const focusId = (<any>page)?.$().find(selector)?.firstFocusableDomRef()?.id?.split("-")[0];
                                 if (!ibas.strings.isEmpty(focusId)) {
                                     let element: sap.ui.core.Element = sap.ui.getCore().byId(focusId);
                                     if (element) {
@@ -877,9 +866,7 @@ namespace shell {
                                     icon: "sap-icon://accelerated",
                                     key: container.getId(),
                                     name: container.getTitle(),
-                                    content: [
-                                        container,
-                                    ]
+                                    content: [container]
                                 });
                                 // 设置窗体图标
                                 if (view instanceof ibas.BOListView) {
@@ -891,6 +878,7 @@ namespace shell {
                                 }
                                 // 接管title属性定义
                                 Object.defineProperty(view, "title", {
+                                    configurable: true,
                                     get: function (): string {
                                         return containerItem.getName();
                                     },
@@ -911,7 +899,9 @@ namespace shell {
                             }
                             // 设置焦点到此控件
                             setTimeout(() => {
-                                this.pageContainer.to(container.getId());
+                                if (!container.isDestroyed() && !this.pageContainer.isDestroyed()) {
+                                    this.pageContainer.to(container.getId());
+                                }
                             }, 50);
                         } else {
                             // 存在页面直接跳转
@@ -922,7 +912,6 @@ namespace shell {
                         ibas.views.displayed.call(view);
                     }
                 }
-
 
                 protected showShellView(view: app.ShellView): void {
                     let app: any = sap.ui.getCore().byId(UI_APP);
@@ -942,12 +931,10 @@ namespace shell {
                                 new sap.ui.core.CustomData("", {
                                     key: sap.extension.customdatas.UI_DATA_KEY_VIEW,
                                     value: view,
-                                    writeToDom: false,
-                                }),
+                                    writeToDom: false
+                                })
                             ],
-                            content: [
-                                view.draw()
-                            ]
+                            content: [view.draw()]
                         });
                         app.addPage(page);
                         app.to(page.getId());
@@ -965,7 +952,7 @@ namespace shell {
                     } else if (!ibas.objects.isNull(view.id)) {
                         title = view.id;
                     }
-                    let viewContent: sap.m.Dialog = view.draw();
+                    let viewContent: sap.m.Dialog | sap.m.BusyDialog = view.draw();
                     if (viewContent instanceof sap.m.BusyDialog) {
                         // 忙对话框
                     } else if (!(viewContent instanceof sap.m.Dialog)) {
@@ -976,9 +963,7 @@ namespace shell {
                             stretch: ibas.config.get(ibas.CONFIG_ITEM_PLANTFORM) === ibas.emPlantform.PHONE ? true : false,
                             horizontalScrolling: true,
                             verticalScrolling: true,
-                            content: [
-                                viewContent
-                            ],
+                            content: [viewContent],
                             buttons: [
                                 new sap.m.Button("", {
                                     text: ibas.i18n.prop("shell_confirm"),
@@ -999,14 +984,15 @@ namespace shell {
                     }
                     // 修改id号
                     view.id = viewContent.getId();
+                    this.attachPopupCleanup(view, viewContent);
                     viewContent.open();
                     // 添加查询面板
-                    if (view instanceof ibas.BOQueryView || view instanceof ibas.BOQueryDialogView) {
+                    if (viewContent instanceof sap.m.Dialog && (view instanceof ibas.BOQueryView || view instanceof ibas.BOQueryDialogView)) {
+                        const dialog = viewContent;
                         let queryView: ibas.IEmbeddedQueryPanel = {
                             /** 嵌入查询面板 */
                             embedded(view: any): void {
-                                viewContent.setSubHeader(null);
-                                viewContent.setSubHeader(view);
+                                dialog.setSubHeader(view);
                             }
                         };
                         this.showQueryPanel(view, queryView);
@@ -1017,17 +1003,13 @@ namespace shell {
                     let viewContent: any = view.draw();
                     if (viewContent instanceof sap.m.QuickView) {
                         // 快速视图
-                        viewContent.attachAfterClose(null, function (): void {
-                            ibas.views.closed.call(view);
-                        });
+                        this.attachPopupCleanup(view, viewContent);
                         view.id = viewContent.getId();
                         viewContent.openBy(<any>sap.ui.getCore().byId(view.barId));
                     } else if (viewContent instanceof sap.m.Dialog) {
                         // 对话框视图
                         // 添加关闭事件
-                        viewContent.attachAfterClose(null, function (): void {
-                            ibas.views.closed.call(view);
-                        });
+                        this.attachPopupCleanup(view, viewContent);
                         view.id = viewContent.getId();
                         viewContent.open();
                     } else if (viewContent instanceof sap.ui.core.Control) {
@@ -1043,11 +1025,7 @@ namespace shell {
                             });
                         }
                         // 添加关闭事件
-                        popover.attachAfterClose(null, function (): void {
-                            // 设置视图未显示
-                            ibas.views.closed.call(view);
-                            popover.destroy(false);
-                        });
+                        this.attachPopupCleanup(view, popover);
                         // 设置视图紧凑
                         popover.addStyleClass("sapMOTAPopover sapTntToolHeaderPopover");
                         view.id = popover.getId();
@@ -1058,26 +1036,38 @@ namespace shell {
                         }, 100);
                     }
                 }
+                private attachPopupCleanup(view: ibas.View, popup: sap.ui.core.Control): void {
+                    popup.attachEventOnce(popup instanceof sap.m.BusyDialog ? "close" : "afterClose", undefined, () => {
+                        try {
+                            ibas.views.closed.call(view);
+                        } finally {
+                            if (!popup.isDestroyed()) {
+                                popup.destroy();
+                            }
+                        }
+                    });
+                }
                 /** 显示地址视图 */
                 protected showUrlView(view: ibas.UrlView, container: sap.m.Page): void {
                     if (view.isInside) {
                         // 内部打开
                         // 添加外部打开钮
-                        container.insertHeaderContent(new sap.m.Button("", {
-                            icon: "sap-icon://forward",
-                            tooltip: ibas.i18n.prop("shell_jump"),
-                            type: sap.m.ButtonType.Transparent,
-                            press: function (): void {
-                                window.open(view.url);
-                            }
-                        }), 0);
+                        container.insertHeaderContent(
+                            new sap.m.Button("", {
+                                icon: "sap-icon://forward",
+                                tooltip: ibas.i18n.prop("shell_jump"),
+                                type: sap.m.ButtonType.Transparent,
+                                press: function (): void {
+                                    window.open(view.url);
+                                }
+                            }),
+                            0
+                        );
                         let viewContent: any = new sap.ui.core.HTML("", {
-                            content: ibas.strings.format(
-                                `<iframe src="{0}" width="99%" height="99%" scrolling="no"></iframe>`
-                                , view.url),
+                            content: ibas.strings.format(`<iframe src="{0}" width="99%" height="99%" scrolling="no"></iframe>`, view.url),
                             preferDOM: true,
                             sanitizeContent: false,
-                            visible: true,
+                            visible: true
                         });
                         container.addContent(viewContent);
                     } else {
@@ -1117,7 +1107,6 @@ namespace shell {
                         let queryView: ibas.IEmbeddedQueryPanel = {
                             /** 嵌入查询面板 */
                             embedded(view: any): void {
-                                container.setSubHeader(null);
                                 container.setSubHeader(view);
                                 container.setShowSubHeader(true);
                             }
@@ -1218,7 +1207,7 @@ namespace shell {
                             view.closeEvent.apply(view.application);
                             let hash: string = sap.extension.customdatas.getHash(sap.ui.getCore().byId(view.id));
                             if (typeof hash === "string") {
-                                if (!(ibas.strings.equals(hash, window.location.hash))) {
+                                if (!ibas.strings.equals(hash, window.location.hash)) {
                                     window.history.replaceState(null, null, hash);
                                 }
                             }
@@ -1230,6 +1219,8 @@ namespace shell {
                     }
                     if (view instanceof CenterView) {
                         // 自身销毁，从浏览器缓存刷新页面
+                        window.clearTimeout(this.moduleSortTimer);
+                        this.moduleSortTimer = undefined;
                         ibas.browserEventManager.removeEventListener(ibas.emBrowserEventType.BEFOREUNLOAD);
                         let page: string = ibas.config.get(CONFIG_ITEM_LOGIN_PAGE);
                         if (!ibas.strings.isEmpty(page)) {
@@ -1249,29 +1240,45 @@ namespace shell {
                         view.onClosed();
                         return;
                     }
-                    let viewContent: sap.ui.core.Element = sap.ui.getCore().byId(view.id);
-                    if (viewContent instanceof sap.m.TabContainerItem) {
-                        // 页签的不做处理
-                    } else if (viewContent instanceof sap.m.Dialog) {
+                    const viewContent = sap.ui.getCore().byId(view.id);
+                    if (!viewContent || viewContent.isDestroyed()) {
+                        return;
+                    }
+                    if (
+                        viewContent instanceof sap.m.Dialog ||
+                        viewContent instanceof sap.m.BusyDialog ||
+                        viewContent instanceof sap.m.QuickView ||
+                        viewContent instanceof sap.m.ResponsivePopover
+                    ) {
                         viewContent.close();
-                        viewContent.destroy();
-                    } else if (!ibas.objects.isNull(viewContent)) {
-                        let parent: sap.ui.base.ManagedObject = viewContent.getParent();
-                        if (parent instanceof sap.m.NavContainer) {
-                            parent.back(null);
-                            viewContent.destroy();
-                        } else if (parent instanceof sap.m.TabContainerItem) {
-                            let grand: any = parent.getParent();
-                            if (grand instanceof sap.m.TabContainer) {
-                                grand.removeItem(parent);
-                                // grand.back(null);
-                            }
-                            setTimeout(() => {
-                                if (ibas.strings.isEmpty(grand.getSelectedItem()) && grand.getItems().length > 0) {
-                                    grand.setSelectedItem(grand.getItems()[grand.getItems().length - 1]);
-                                }
-                            }, 100);
+                        return;
+                    }
+                    const parent = viewContent.getParent();
+                    const tab = viewContent instanceof sap.m.TabContainerItem ? viewContent : parent;
+                    const title = Object.getOwnPropertyDescriptor(view, "title");
+                    if (title?.get && title.configurable) {
+                        Object.defineProperty(view, "title", {
+                            configurable: true,
+                            enumerable: title.enumerable,
+                            writable: true,
+                            value: tab instanceof sap.m.TabContainerItem ? tab.getAdditionalText() || view.title : view.title
+                        });
+                    }
+                    if (tab instanceof sap.m.TabContainerItem) {
+                        const container = tab.getParent();
+                        if (container instanceof sap.m.TabContainer) {
+                            container.removeItem(tab);
                         }
+                        tab.destroy();
+                        if (container instanceof sap.m.TabContainer && !container.isDestroyed()) {
+                            const items = container.getItems();
+                            if (!items.some((item) => item.getId() === container.getSelectedItem())) {
+                                container.setSelectedItem(items[items.length - 1] ?? null);
+                            }
+                        }
+                    } else if (parent instanceof sap.m.NavContainer) {
+                        parent.back(null);
+                        viewContent.destroy();
                     }
                     if (view instanceof ibas.View) {
                         ibas.views.closed.call(view);
@@ -1283,11 +1290,10 @@ namespace shell {
                         return;
                     }
                     if (event.newURL.indexOf(ibas.URL_HASH_SIGN_VIEWS) >= 0) {
-                        let url: string = event.newURL.substring(
-                            event.newURL.indexOf(ibas.URL_HASH_SIGN_VIEWS) + ibas.URL_HASH_SIGN_VIEWS.length);
+                        let url: string = event.newURL.substring(event.newURL.indexOf(ibas.URL_HASH_SIGN_VIEWS) + ibas.URL_HASH_SIGN_VIEWS.length);
                         let viewId: string = url.substring(0, url.indexOf("/"));
                         for (let item of this.pageContainer.getPages()) {
-                            if (!(ibas.strings.equals(item.getId(), viewId))) {
+                            if (!ibas.strings.equals(item.getId(), viewId)) {
                                 continue;
                             }
                             let view: ibas.View = sap.extension.customdatas.getView(item);
@@ -1298,8 +1304,7 @@ namespace shell {
                             break;
                         }
                     } else if (event.newURL.indexOf(ibas.URL_HASH_SIGN_FUNCTIONS) >= 0) {
-                        let url: string = event.newURL.substring(
-                            event.newURL.indexOf(ibas.URL_HASH_SIGN_FUNCTIONS) + ibas.URL_HASH_SIGN_FUNCTIONS.length);
+                        let url: string = event.newURL.substring(event.newURL.indexOf(ibas.URL_HASH_SIGN_FUNCTIONS) + ibas.URL_HASH_SIGN_FUNCTIONS.length);
                         let index: number = url.indexOf("/") < 0 ? url.length : url.indexOf("/");
                         this.fireViewEvents(this.activateFunctionEvent, url.substring(0, index));
                     }
@@ -1356,8 +1361,7 @@ namespace shell {
                      *    [s]elect，选择
                      *    [y]es delete，删除
                      */
-                    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey
-                        && event.keyCode >= jQuery.sap.KeyCodes.A && event.keyCode <= jQuery.sap.KeyCodes.Z) {
+                    if (event.ctrlKey && !event.altKey && !event.shiftKey && !event.metaKey && event.keyCode >= jQuery.sap.KeyCodes.A && event.keyCode <= jQuery.sap.KeyCodes.Z) {
                         let keyMapping: (key: number) => number = function (key: number): number {
                             if (shortcutKeyMap.has(key)) {
                                 return shortcutKeyMap.get(key);
@@ -1437,10 +1441,12 @@ namespace shell {
                             if (view instanceof ibas.BOListView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_new"));
                             } else if (view instanceof ibas.BOEditView) {
-                                this.keyingButton(view.id, ".sapMPageSubHeader", ibas.strings.format("{0}/{1}",
-                                    ibas.i18n.prop("shell_data_new"), ibas.i18n.prop("shell_data_clone")));
+                                this.keyingButton(
+                                    view.id,
+                                    ".sapMPageSubHeader",
+                                    ibas.strings.format("{0}/{1}", ibas.i18n.prop("shell_data_new"), ibas.i18n.prop("shell_data_clone"))
+                                );
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_new"));
                             }
@@ -1452,11 +1458,9 @@ namespace shell {
                             if (view instanceof ibas.BOListView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_edit"));
                             } else if (view instanceof ibas.BOEditView) {
-
                             } else if (view instanceof ibas.BOViewView) {
                                 this.keyingButton(view.id, ".sapUxAPObjectPageHeaderNavigation", ibas.i18n.prop("shell_data_edit"));
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                             event.preventDefault();
                             event.stopPropagation();
@@ -1466,11 +1470,8 @@ namespace shell {
                             if (view instanceof ibas.BOListView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_view"));
                             } else if (view instanceof ibas.BOEditView) {
-
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                         } else if (event.keyCode === keyMapping(jQuery.sap.KeyCodes.Y)) {
                             // [y]es delete，删除
@@ -1479,9 +1480,7 @@ namespace shell {
                             } else if (view instanceof ibas.BOEditView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_delete"));
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                         } else if (event.keyCode === keyMapping(jQuery.sap.KeyCodes.G)) {
                             // [g]oto，快捷到
@@ -1492,7 +1491,6 @@ namespace shell {
                             } else if (view instanceof ibas.BOViewView) {
                                 this.keyingButton(view.id, ".sapUxAPObjectPageHeaderNavigation", ibas.i18n.prop("shell_quick_to"));
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                             event.preventDefault();
                             event.stopPropagation();
@@ -1506,7 +1504,6 @@ namespace shell {
                             } else if (view instanceof ibas.BOViewView) {
                                 this.keyingButton(view.id, ".sapUxAPObjectPageHeaderNavigation", "sap-icon://action");
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                             event.preventDefault();
                             event.stopPropagation();
@@ -1514,11 +1511,9 @@ namespace shell {
                         } else if (event.keyCode === keyMapping(jQuery.sap.KeyCodes.S)) {
                             // [s]ave，保存; [s]elect，选择
                             if (view instanceof ibas.BOListView) {
-
                             } else if (view instanceof ibas.BOEditView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_save"));
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
                                 this.keyingButton(view.id, ".sapMPageSubHeader", ibas.i18n.prop("shell_data_choose"));
                             }
@@ -1530,13 +1525,10 @@ namespace shell {
                         if (event.keyCode === keyMapping(jQuery.sap.KeyCodes.I)) {
                             // [i]nsert，插入（表格）
                             if (view instanceof ibas.BOListView) {
-
                             } else if (view instanceof ibas.BOEditView) {
                                 this.keyingButton(view.id, ".sapUiTableTbr", ibas.i18n.prop("shell_data_add"));
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                             event.preventDefault();
                             event.stopPropagation();
@@ -1544,13 +1536,10 @@ namespace shell {
                         } else if (event.keyCode === keyMapping(jQuery.sap.KeyCodes.R)) {
                             // [r]emove，移除（表格）
                             if (view instanceof ibas.BOListView) {
-
                             } else if (view instanceof ibas.BOEditView) {
                                 this.keyingButton(view.id, ".sapUiTableTbr", ibas.i18n.prop("shell_data_remove"));
                             } else if (view instanceof ibas.BOViewView) {
-
                             } else if (view instanceof ibas.BOChooseView) {
-
                             }
                             event.preventDefault();
                             event.stopPropagation();
@@ -1709,13 +1698,15 @@ namespace shell {
                             }
                         });
                         for (let item of func.items) {
-                            nvItem.addItem(new sap.tnt.NavigationListItem("", {
-                                key: item.id,
-                                text: item.description,
-                                select(this: sap.tnt.NavigationListItem): void {
-                                    ibas.urls.changeHash(ibas.strings.format("{0}{1}", ibas.URL_HASH_SIGN_FUNCTIONS, this.getKey()));
-                                }
-                            }));
+                            nvItem.addItem(
+                                new sap.tnt.NavigationListItem("", {
+                                    key: item.id,
+                                    text: item.description,
+                                    select(this: sap.tnt.NavigationListItem): void {
+                                        ibas.urls.changeHash(ibas.strings.format("{0}{1}", ibas.URL_HASH_SIGN_FUNCTIONS, this.getKey()));
+                                    }
+                                })
+                            );
                         }
                         nvList.addItem(nvItem);
                     }

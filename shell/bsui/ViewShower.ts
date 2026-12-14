@@ -10,7 +10,6 @@
 /// <reference path="./Component.ts" />
 namespace shell {
     export namespace ui {
-
         export const UI_APP: string = "__UI_APP";
         /** 配置项目-扩展的css库 */
         export const CONFIG_ITEM_EXTEND_CSS_LIBRARY: string = "extendStyles";
@@ -81,11 +80,9 @@ namespace shell {
                 } else if (view.application instanceof app.WelcomeApp) {
                     if (viewContent instanceof sap.m.Dialog) {
                         let pView: ibas.View = null;
-                        viewContent.open();
                         // 隐藏app
                         let app: sap.ui.core.Element = sap.ui.getCore().byId(UI_APP);
                         if (app instanceof sap.m.App) {
-
                             let page: any = app.getCurrentPage();
                             if (page instanceof sap.ui.core.Control) {
                                 page.setVisible(false);
@@ -95,21 +92,29 @@ namespace shell {
                                 }
                             }
                         }
-                        viewContent.attachAfterClose(null, () => {
-                            // 重新显示app
-                            if (app instanceof sap.m.App) {
-                                let page: any = app.getCurrentPage();
-                                if (page instanceof sap.ui.core.Control) {
-                                    page.setVisible(true);
+                        viewContent.attachEventOnce("afterClose", undefined, () => {
+                            try {
+                                // 重新显示app
+                                if (app instanceof sap.m.App) {
+                                    let page: any = app.getCurrentPage();
+                                    if (page instanceof sap.ui.core.Control) {
+                                        page.setVisible(true);
+                                    }
+                                    if (pView instanceof ibas.View) {
+                                        pView.isDisplayed = true;
+                                    }
+                                    // 界面显示后，没有触发导航事件
+                                    (<any>app).fireAfterNavigate(undefined);
                                 }
-                                if (pView instanceof ibas.View) {
-                                    pView.isDisplayed = true;
-                                }
-                                // 界面显示后，没有触发导航事件
-                                (<any>app).fireAfterNavigate(undefined);
+                                ibas.views.closed.call(view);
+                            } finally {
                                 pView = null;
+                                if (!viewContent.isDestroyed()) {
+                                    viewContent.destroy();
+                                }
                             }
                         });
+                        viewContent.open();
                     }
                 } else if (view.application instanceof app.LoginApp) {
                     let app: sap.ui.core.Element = sap.ui.getCore().byId(UI_APP);
@@ -149,7 +154,7 @@ namespace shell {
                     } else {
                         ui.destroy(true);
                     }
-                    if (view instanceof ibas.View) {
+                    if (view instanceof ibas.View && !(ui instanceof sap.m.Dialog && view.application instanceof app.WelcomeApp)) {
                         ibas.views.closed.call(view);
                     }
                 }
@@ -191,7 +196,7 @@ namespace shell {
                     type: caller.type,
                     title: caller.title,
                     actions: caller.actions,
-                    onCompleted: caller.onCompleted,
+                    onCompleted: caller.onCompleted
                 });
             }
         }
