@@ -8,13 +8,13 @@
 namespace sap {
     export namespace extension {
         export namespace uxap {
-            const headerDelegates = new WeakMap<ObjectPageLayout, { header: sap.uxap.ObjectPageHeader; delegate: object }>();
+            type LayoutWithDelegate = ObjectPageLayout & { _headerDelegate?: { header: sap.uxap.ObjectPageHeader; delegate: object } };
 
-            function detachHeaderDelegate(layout: ObjectPageLayout): void {
-                const entry = headerDelegates.get(layout);
+            function detachHeaderDelegate(layout: LayoutWithDelegate): void {
+                const entry = layout._headerDelegate;
                 if (entry) {
                     entry.header.removeEventDelegate(entry.delegate);
-                    headerDelegates.delete(layout);
+                    delete layout._headerDelegate;
                 }
             }
 
@@ -58,7 +58,7 @@ namespace sap {
                                 }
                             };
                             oHeaderTitle.addEventDelegate(delegate);
-                            headerDelegates.set(this, { header: oHeaderTitle, delegate });
+                            (this as LayoutWithDelegate)._headerDelegate = { header: oHeaderTitle, delegate };
                         }
                     }
                     return this;

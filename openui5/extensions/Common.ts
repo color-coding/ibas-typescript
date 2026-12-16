@@ -84,13 +84,12 @@ namespace sap {
                 return criteria;
             }
 
-            const latestRequests = new WeakMap<object, object>();
-
             /** 检查异步查询是否仍是该控件最新发起的请求。 */
             export function latestRequest(owner: object): () => boolean {
-                const request = {};
-                latestRequests.set(owner, request);
-                return () => latestRequests.get(owner) === request && !(owner as { isDestroyed?: () => boolean }).isDestroyed?.();
+                const control = owner as { _latestRequest?: symbol; isDestroyed?: () => boolean };
+                const request = Symbol();
+                control._latestRequest = request;
+                return () => control._latestRequest === request && !control.isDestroyed?.();
             }
 
             /** 按绑定值的原顺序返回属性描述，缺少描述时保留原值。 */

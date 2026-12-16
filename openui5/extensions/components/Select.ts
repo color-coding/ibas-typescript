@@ -8,60 +8,104 @@
 namespace sap {
     export namespace extension {
         export namespace m {
-            /**
-             * 选择框：清除已选择内容
-             * @param this 选择框
-             * @param event 事件
-             */
-            function SelectClearSelection(this: Select, event: KeyboardEvent): void {
-                if (event.keyCode === jQuery.sap.KeyCodes.BACKSPACE || event.keyCode === jQuery.sap.KeyCodes.DELETE) {
-                    // backspace key
-                    if (this instanceof Select && this.getEditable() === true) {
-                        if (this.getForceSelection() === false) {
-                            this.close();
-                            this.setBindingValue(null);
-                            this.fireChange({});
-                        } else {
-                            let item: any = this.getDefaultSelectedItem();
-                            if (item instanceof ui.core.Item) {
-                                this.close();
-                                this.setBindingValue(item.getKey());
-                                this.fireChange({});
-                            }
-                        }
-                    }
+            function resolvePlaceholder(item: sap.ui.core.Item): void {
+                if (item.data("_placeholderItem")) {
+                    item.data("_placeholderItem", null);
+                    item.setEnabled(true);
                 }
             }
-            /**
-             * 选择框：模型变化付默认值
-             * @param event 事件
-             */
-            function DefaultValueModelContextChange(event: sap.ui.base.Event): void {
-                let source: any = sap.ui.getCore().byId(event.getParameter("id"));
-                if (source instanceof Select) {
-                    if (ibas.objects.isNull(source.getBindingValue())
-                        || ibas.strings.isEmpty(source.getBindingValue())) {
-                        if (source.getForceSelection() === true) {
-                            let deItem: any = source.getFirstItem();
-                            for (let item of source.getItems()) {
-                                if (item instanceof SelectItem) {
-                                    if (item.getDefault() === true) {
-                                        deItem = item;
-                                        break;
-                                    }
-                                }
-                            }
-                            if (!ibas.objects.isNull(deItem)) {
-                                source.setSelectedItem(deItem);
-                            }
-                        }
+
+            function updateSelectTooltip(select: Select): void {
+                const tooltip = select.getSelectedItem()?.getTooltip();
+                if (tooltip) {
+                    select.setTooltip(tooltip);
+                    select.data("_itemTooltip", tooltip);
+                } else if (select.data("_itemTooltip")) {
+                    if (select.getTooltip() === select.data("_itemTooltip")) {
+                        select.destroyTooltip();
+                    }
+                    select.data("_itemTooltip", null);
+                }
+            }
+
+            function defaultSelectItem(select: Select): sap.ui.core.Item {
+                if (!select.getForceSelection()) {
+                    return null;
+                }
+                const items = select.getItems().filter((item) => item.getEnabled() && !item.data("_placeholderItem"));
+                return items.find((item) => item instanceof SelectItem && item.getDefault()) ?? items[0] ?? null;
+            }
+
+            /** 让 UI5 提交选择，避免失焦时重复触发 change。 */
+            function SelectClearSelection(this: Select, event: KeyboardEvent): void {
+                if (!this.getEditable() || !this.getEnabled() || !isSelectionDelete(event, true)) {
+                    return;
+                }
+                event.preventDefault();
+                this.close();
+                const item = defaultSelectItem(this);
+                if (this.getSelectedKey() !== (item?.getKey() ?? "")) {
+                    (<any>this).setSelection(item);
+                    (<any>this)._checkSelectionChange();
+                }
+            }
+
+            /** 只为可编辑的新记录初始化空值，保留手动编号 0 等已赋值的字段。 */
+            export function getDefaultBinding(
+                control: Input | Select | MultiComboBox,
+                name: string = "bindingValue",
+                owner: sap.ui.core.Control = control
+            ): sap.ui.model.PropertyBinding {
+                const binding = owner.getBinding(name);
+                if (
+                    !control.getEditable() ||
+                    !control.getEnabled() ||
+                    !(binding instanceof sap.ui.model.PropertyBinding) ||
+                    !binding.isResolved() ||
+                    binding.getBindingMode() !== sap.ui.model.BindingMode.TwoWay
+                ) {
+                    return;
+                }
+                const data = binding.isRelative() ? binding.getContext()?.getObject() : binding.getModel().getProperty("/");
+                if (data?.isNew === true && ibas.strings.isEmpty(binding.getValue())) {
+                    return binding;
+                }
+            }
+
+            /** 模型和选项可能先后到达，组合控件由外层币种绑定决定是否回填。 */
+            function initializeSelectDefault(select: Select): void {
+                if (!select.getForceSelection() || select.getBindingValue() || select.getSelectedKey()) {
+                    return;
+                }
+                const parent = select.getParent();
+                if (parent instanceof CurrencyRateSelect) {
+                    if (parent.getCurrency() || (parent.isBound("currency") && !getDefaultBinding(select, "currency", parent))) {
+                        return;
+                    }
+                } else if (select.isBound("bindingValue") || select.isBound("selectedKey")) {
+                    if (!getDefaultBinding(select, select.isBound("bindingValue") ? "bindingValue" : "selectedKey")) {
+                        return;
                     }
                 }
+                const item = defaultSelectItem(select);
+                // 编号查询失败时仍允许手动选择，但不能把它当作已确认的默认系列。
+                if (select instanceof SeriesSelect && item instanceof SelectItem && !item.getDefault()) {
+                    return;
+                }
+                if (item && parent instanceof CurrencyRateSelect) {
+                    parent.setCurrency(item.getKey());
+                } else if (item) {
+                    select.setSelectedItem(item);
+                }
+            }
+
+            function DefaultValueModelContextChange(this: Select): void {
+                initializeSelectDefault(this);
             }
             sap.ui.core.ListItem.extend("sap.extension.m.SelectItem", {
                 metadata: {
                     properties: {
-                        default: { type: "boolean" },
+                        default: { type: "boolean" }
                     },
                     events: {}
                 },
@@ -72,7 +116,7 @@ namespace sap {
                 /** 设置为默认值 */
                 setDefault(value: boolean): SelectItem {
                     return this.setProperty("default", value);
-                },
+                }
             });
             /**
              * 选择框
@@ -81,20 +125,19 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 绑定值 */
-                        bindingValue: { type: "string", defaultValue: null },
+                        bindingValue: { type: "string", defaultValue: null }
                     },
                     events: {
-                        "valuePaste": {
+                        valuePaste: {
                             parameters: {
                                 data: {
-                                    type: "any",
-                                },
+                                    type: "any"
+                                }
                             }
-                        },
+                        }
                     }
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取绑定值
                  */
@@ -106,20 +149,26 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: Select, value: string): Select {
-                    sap.m.Select.prototype.setSelectedKey.apply(this, arguments);
-                    this.setProperty("bindingValue", value);
+                    const key: string = this.validateProperty("bindingValue", value);
+                    const selectedKey = this instanceof CurrencySelect ? ((this as CurrencyControl)._currencyKeys?.get(key) ?? key) : key;
+                    sap.m.Select.prototype.setSelectedKey.call(this, selectedKey);
+                    this.setProperty("bindingValue", key || this.getSelectedKey());
+                    updateSelectTooltip(this);
                     return this;
                 },
                 /** 重写此方法，设置选中值 */
                 setSelection(this: Select, value: sap.ui.core.Item): Select {
+                    const previous = this.getSelectedItem();
                     (<any>sap.m.Select.prototype).setSelection.apply(this, arguments);
-                    this.setProperty("bindingValue", this.getSelectedKey());
-                    if (value instanceof sap.ui.core.Item) {
-                        let tooltip: any = value?.getTooltip();
-                        if (tooltip) {
-                            this.setTooltip(tooltip);
-                        }
+                    if (previous && previous.data("_placeholderItem") && previous !== this.getSelectedItem()) {
+                        this.removeItem(previous)?.destroy();
                     }
+                    const key = this.getSelectedKey();
+                    // ISO 只用于匹配货币选项，异步回填不能改写原业务编码。
+                    if (!(this instanceof CurrencySelect) || (this as CurrencyControl)._currencyKeys?.get(this.getBindingValue()) !== key) {
+                        this.setProperty("bindingValue", key);
+                    }
+                    updateSelectTooltip(this);
                     return this;
                 },
                 /** 重写绑定 */
@@ -132,26 +181,21 @@ namespace sap {
                     return ibas.strings.isEmpty(value);
                 },
                 _isKeyAvailable(this: Select, sKey: string): boolean {
-                    let available: boolean = (<any>sap.m.Select.prototype)._isKeyAvailable.apply(this, arguments);
-                    if (available === false && this.getForceSelection() === false) {
-                        this.addItem(new SelectItem("", {
-                            key: sKey,
-                            text: sKey,
-                            additionalText: sKey,
-                        }));
+                    const available = (<any>sap.m.Select.prototype)._isKeyAvailable.apply(this, arguments);
+                    if (!available && !ibas.strings.isEmpty(sKey)) {
+                        const item = new SelectItem("", { key: sKey, text: sKey, enabled: false });
+                        item.data("_placeholderItem", true);
+                        this.addItem(item);
                         return true;
                     }
                     return available;
                 },
-                getDefaultSelectedItem(): sap.ui.core.Item {
-                    for (let item of this.getItems()) {
-                        if (item instanceof SelectItem) {
-                            if (item.getDefault() === true) {
-                                return item;
-                            }
-                        }
+                getDefaultSelectedItem(this: Select): sap.ui.core.Item {
+                    // 绑定控件在模型和选项就绪时初始化，避免 UI5 在渲染过程中改写空值。
+                    if (this.isBound("bindingValue") || this.isBound("selectedKey") || this.getParent() instanceof CurrencyRateSelect) {
+                        return null;
                     }
-                    return (<any>sap.m.Select.prototype).getDefaultSelectedItem.apply(this, arguments);
+                    return defaultSelectItem(this);
                 },
                 /** 重构设置 */
                 applySettings(this: Select): Select {
@@ -163,7 +207,7 @@ namespace sap {
                 },
                 attachBrowserEvent(this: Select): Select {
                     // 重复注册则跳过
-                    if (ibas.arrays.create((<any>this).aBindParameters).contain(c => c.fnHandler === arguments[1])) {
+                    if (ibas.arrays.create((<any>this).aBindParameters).contain((c) => c.fnHandler === arguments[1])) {
                         return this;
                     }
                     return sap.m.Select.prototype.attachBrowserEvent.apply(this, arguments);
@@ -179,8 +223,8 @@ namespace sap {
                     (<any>sap.m.Select.prototype).exit.apply(this, arguments);
                 },
                 onpaste(this: Input, oEvent: any): void {
-                    this.fireValuePaste({ data: (typeof oEvent.originalEvent === "string") ? oEvent.originalEvent : oEvent.originalEvent.clipboardData.getData("text") });
-                },
+                    this.fireValuePaste({ data: typeof oEvent.originalEvent === "string" ? oEvent.originalEvent : oEvent.originalEvent.clipboardData.getData("text") });
+                }
             });
             /**
              * 枚举数据-选择框
@@ -189,7 +233,7 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 枚举类型 */
-                        enumType: { type: "any" },
+                        enumType: { type: "any" }
                     },
                     events: {}
                 },
@@ -235,17 +279,16 @@ namespace sap {
                         if (!isNaN(Number(key))) {
                             key = Number(key);
                         }
-                        this.addItem(new SelectItem("", {
-                            key: key,
-                            text: ibas.enums.describe(enumType, key),
-                            tooltip: ibas.strings.format("{0} - {1}", key, ibas.enums.describe(enumType, key))
-                        }));
+                        this.addItem(
+                            new SelectItem("", {
+                                key: key,
+                                text: ibas.enums.describe(enumType, key),
+                                tooltip: ibas.strings.format("{0} - {1}", key, ibas.enums.describe(enumType, key))
+                            })
+                        );
                     }
                     return this;
-                },
-                _isKeyAvailable(this: Select, sKey: string): boolean {
-                    return (<any>sap.m.Select.prototype)._isKeyAvailable.apply(this, arguments);
-                },
+                }
             });
             /**
              * 业务仓库数据-选择框
@@ -331,6 +374,7 @@ namespace sap {
                             for (let item of values) {
                                 let sItem: any = this.getItemByKey(item.key);
                                 if (sItem instanceof ui.core.Item) {
+                                    resolvePlaceholder(sItem);
                                     sItem.setText(item.text);
                                     sItem.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text));
                                 } else {
@@ -344,6 +388,8 @@ namespace sap {
                                 }
                             }
                         }
+                        initializeSelectDefault(this);
+                        updateSelectTooltip(this);
                     });
                     return this;
                 }
@@ -363,7 +409,7 @@ namespace sap {
                             type: "boolean",
                             group: "Behavior",
                             defaultValue: false
-                        },
+                        }
                     },
                     events: {}
                 },
@@ -371,14 +417,14 @@ namespace sap {
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: PropertySelect): { code: string, name?: string } | string {
+                getDataInfo(this: PropertySelect): { code: string; name?: string } | string {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: PropertySelect, value: { code: string, name?: string } | string): PropertySelect {
+                setDataInfo(this: PropertySelect, value: { code: string; name?: string } | string): PropertySelect {
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -412,12 +458,12 @@ namespace sap {
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
-                            name: undefined,
+                            name: undefined
                         };
                     } else if (typeof boInfo === "function") {
                         boInfo = {
                             code: ibas.objects.typeOf(boInfo).BUSINESS_OBJECT_CODE,
-                            name: undefined,
+                            name: undefined
                         };
                     }
                     if (!boInfo || !boInfo.code) {
@@ -464,20 +510,23 @@ namespace sap {
                                         if (ibas.strings.equalsIgnoreCase(propertyName, property.name)) {
                                             if (property.values instanceof Array) {
                                                 for (let item of property.values) {
-                                                    let sItem: any = this.getItemByKey(item.value);
+                                                    let sItem: any = this.getItemByKey(String(item.value));
                                                     if (sItem instanceof ui.core.Item) {
-                                                        sItem.setText(item.description);
+                                                        resolvePlaceholder(sItem);
+                                                        sItem.setText(item.description || String(item.value));
                                                         if (sItem instanceof SelectItem) {
                                                             sItem.setDefault(item.default);
                                                             sItem.setTooltip(ibas.strings.format("{0} - {1}", item.value, item.description));
                                                         }
                                                     } else {
-                                                        this.addItem(new SelectItem("", {
-                                                            key: item.value,
-                                                            text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
-                                                            tooltip: ibas.strings.format("{0} - {1}", item.value, item.description),
-                                                            default: item.default,
-                                                        }));
+                                                        this.addItem(
+                                                            new SelectItem("", {
+                                                                key: item.value,
+                                                                text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
+                                                                tooltip: ibas.strings.format("{0} - {1}", item.value, item.description),
+                                                                default: item.default
+                                                            })
+                                                        );
                                                     }
                                                     if (item.default === true) {
                                                         // 有默认值设置，则强制选择
@@ -486,9 +535,12 @@ namespace sap {
                                                         }
                                                     }
                                                 }
-                                            } break;
+                                            }
+                                            break;
                                         }
                                     }
+                                    initializeSelectDefault(this);
+                                    updateSelectTooltip(this);
                                     return;
                                 }
                             } catch (error) {
@@ -497,7 +549,7 @@ namespace sap {
                         }
                     });
                     return this;
-                },
+                }
             });
             /**
              * 对象服务系列-选择框
@@ -573,19 +625,29 @@ namespace sap {
                         if (!isCurrent() || this.getObjectCode() !== objectCode) {
                             return;
                         }
-                        this.addItem(
-                            new SelectItem("", {
-                                key: 0,
-                                text: ibas.i18n.prop("openui5_manual_series")
-                            })
-                        );
+                        const manual = this.getItemByKey("0");
+                        const manualText = ibas.i18n.prop("openui5_manual_series");
+                        const manualDefault = !(values instanceof Error) && values.length === 0;
+                        if (manual) {
+                            resolvePlaceholder(manual);
+                            manual.setText(manualText);
+                            if (manual instanceof SelectItem) {
+                                manual.setDefault(manualDefault);
+                            }
+                        } else {
+                            this.addItem(new SelectItem("", { key: "0", text: manualText, default: manualDefault }));
+                        }
                         if (values instanceof Error) {
                             ibas.logger.log(values);
                         } else {
                             for (let item of values) {
                                 let sItem: any = this.getItemByKey(item.key);
                                 if (sItem instanceof ui.core.Item) {
+                                    resolvePlaceholder(sItem);
                                     sItem.setText(item.text);
+                                    if (sItem instanceof SelectItem) {
+                                        sItem.setDefault(values.lastOrDefault() === item);
+                                    }
                                 } else {
                                     this.addItem(
                                         new SelectItem("", {
@@ -597,6 +659,8 @@ namespace sap {
                                 }
                             }
                         }
+                        initializeSelectDefault(this);
+                        updateSelectTooltip(this);
                     });
                     return this;
                 },
@@ -613,7 +677,7 @@ namespace sap {
                         /** 选择内容数量 */
                         maxCount: { type: "int", defaultValue: 0 },
                         /** 重复内容 */
-                        repeatText: { type: "string" },
+                        repeatText: { type: "string" }
                     },
                     events: {}
                 },
@@ -628,17 +692,21 @@ namespace sap {
                     }
                     this.destroyItems();
                     let count: number = this.getMaxCount();
-                    this.addItem(new SelectItem("", {
-                        key: 0,
-                        text: "",
-                    }));
+                    this.addItem(
+                        new SelectItem("", {
+                            key: 0,
+                            text: ""
+                        })
+                    );
                     let builder: ibas.StringBuilder = new ibas.StringBuilder();
                     for (let i: number = 1; i < count; i++) {
                         builder.append(vChar);
-                        this.addItem(new SelectItem("", {
-                            key: i,
-                            text: builder.toString(),
-                        }));
+                        this.addItem(
+                            new SelectItem("", {
+                                key: i,
+                                text: builder.toString()
+                            })
+                        );
                     }
                     return this;
                 }
@@ -656,7 +724,7 @@ namespace sap {
                             type: "boolean",
                             group: "Behavior",
                             defaultValue: false
-                        },
+                        }
                     },
                     events: {}
                 },
@@ -664,14 +732,14 @@ namespace sap {
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: PropertySelect): { code: string, name?: string } | string {
+                getDataInfo(this: PropertySelect): { code: string; name?: string } | string {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: PropertySelect, value: { code: string, name?: string } | string): PropertySelect {
+                setDataInfo(this: PropertySelect, value: { code: string; name?: string } | string): PropertySelect {
                     this.setProperty("dataInfo", value);
                     this.loadItems();
                     return this;
@@ -693,12 +761,12 @@ namespace sap {
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
-                            name: undefined,
+                            name: undefined
                         };
                     } else if (typeof boInfo === "function") {
                         boInfo = {
                             code: ibas.objects.typeOf(boInfo).BUSINESS_OBJECT_CODE,
-                            name: undefined,
+                            name: undefined
                         };
                     }
                     if (!boInfo || !boInfo.code) {
@@ -722,17 +790,22 @@ namespace sap {
                                     for (let property of data.properties) {
                                         let sItem: any = this.getItemByKey(property.name);
                                         if (sItem instanceof ui.core.Item) {
+                                            resolvePlaceholder(sItem);
                                             sItem.setText(property.description);
                                             sItem.setTooltip(ibas.strings.format("{0} - {1}", property.name, property.description));
                                         } else {
-                                            this.addItem(new SelectItem("", {
-                                                key: property.name,
-                                                text: property.description,
-                                                tooltip: ibas.strings.format("{0} - {1}", property.name, property.description),
-                                            }));
+                                            this.addItem(
+                                                new SelectItem("", {
+                                                    key: property.name,
+                                                    text: property.description,
+                                                    tooltip: ibas.strings.format("{0} - {1}", property.name, property.description)
+                                                })
+                                            );
                                         }
                                     }
                                 }
+                                initializeSelectDefault(this);
+                                updateSelectTooltip(this);
                             } catch (error) {
                                 ibas.logger.log(error);
                             }
@@ -745,11 +818,12 @@ namespace sap {
                     sap.m.Select.prototype.applySettings.apply(this, arguments);
                     // 设置对象属性时，加载可选值
                     return this;
-                },
+                }
             });
-            let currencyRepository: any = null;
-            let currencyDataInfo: any = null;
-            const currencyKeys = new WeakMap<CurrencySelect, Map<string, string>>();
+            type CurrencyControl = CurrencySelect & {
+                _currencyKeys?: Map<string, string>;
+                _currencyRepository?: ibas.BORepositoryApplication;
+            };
             /**
              * 货币-选择框
              */
@@ -763,35 +837,22 @@ namespace sap {
                 },
                 renderer: {},
                 /**
-                 * 设置绑定值
-                 * @param value 值
-                 */
-                setBindingValue(this: CurrencySelect, value: string): CurrencySelect {
-                    return Select.prototype.setBindingValue.call(this, currencyKeys.get(this)?.get(value) ?? value);
-                },
-                /**
                  * 加载可选值
                  */
                 loadItems(this: CurrencySelect): CurrencySelect {
                     const isCurrent = repositories.latestRequest(this);
-                    currencyKeys.delete(this);
+                    const control = this as CurrencyControl;
+                    delete control._currencyKeys;
                     this.destroyItems();
-                    if (ibas.objects.isNull(currencyRepository)) {
-                        currencyRepository = ibas.boFactory.create("BORepositoryAccounting");
+                    if (!control._currencyRepository) {
+                        control._currencyRepository = ibas.boFactory.create("BORepositoryAccounting");
                     }
-                    if (ibas.objects.isNull(currencyDataInfo)) {
-                        currencyDataInfo = {
-                            type: "Currency",
-                            key: "Code",
-                            text: "Name",
-                            note: "ISO"
-                        };
-                    }
+                    const currencyDataInfo = { type: "Currency", key: "Code", text: "Name", note: "ISO" };
                     let criteria: ibas.ICriteria = new ibas.Criteria();
                     let condition: ibas.ICondition = criteria.conditions.create();
                     condition.alias = "Activated";
                     condition.value = "YES";
-                    repository.batchFetch(currencyRepository, currencyDataInfo, criteria, (values) => {
+                    repository.batchFetch(control._currencyRepository, currencyDataInfo, criteria, (values) => {
                         if (!isCurrent()) {
                             return;
                         }
@@ -808,39 +869,31 @@ namespace sap {
                                     keys.set(item.note, item.key);
                                 }
                             }
-                            currencyKeys.set(this, keys);
-                            let deCurrency: string = ibas.config.get(ibas.CONFIG_ITEM_DEFAULT_CURRENCY, "");
-                            for (let item of values) {
-                                let sItem: any = this.getItemByKey(item.key);
-                                if (sItem instanceof ui.core.Item) {
-                                    sItem.setText(item.key);
-                                    if (sItem instanceof ui.core.ListItem) {
-                                        sItem.setAdditionalText(item.text);
-                                    }
-                                } else {
-                                    this.addItem(
-                                        new SelectItem("", {
-                                            key: item.key,
-                                            text: item.key,
-                                            additionalText: item.text,
-                                            tooltip: ibas.strings.format(
-                                                "{0} - {1}",
-                                                item.key,
-                                                item.text + (item.note && item.note !== item.key ? ibas.strings.format(" ({0})", item.note) : "")
-                                            ),
-                                            default: deCurrency === item.key || deCurrency === item.note ? true : undefined
-                                        })
-                                    );
+                            control._currencyKeys = keys;
+                            const deCurrency = ibas.config.get(ibas.CONFIG_ITEM_DEFAULT_CURRENCY, "");
+                            for (const item of values) {
+                                let option = this.getItemByKey(item.key);
+                                if (!option) {
+                                    option = new SelectItem("", { key: item.key });
+                                    this.addItem(option);
+                                }
+                                resolvePlaceholder(option);
+                                const note = item.note && item.note !== item.key ? ibas.strings.format(" ({0})", item.note) : "";
+                                option.setText(item.key);
+                                option.setTooltip(ibas.strings.format("{0} - {1}", item.key, item.text + note));
+                                if (option instanceof sap.ui.core.ListItem) {
+                                    option.setAdditionalText(item.text);
+                                }
+                                if (option instanceof SelectItem) {
+                                    option.setDefault(deCurrency === item.key || deCurrency === item.note);
                                 }
                             }
                             if (keys.has(value) && keys.get(value) !== value) {
                                 this.setBindingValue(value);
-                                const placeholder = this.getItemByKey(value);
-                                if (placeholder) {
-                                    this.removeItem(placeholder)?.destroy();
-                                }
                             }
                         }
+                        initializeSelectDefault(this);
+                        updateSelectTooltip(this);
                     });
                     return this;
                 },
@@ -865,6 +918,32 @@ namespace sap {
 
             function currencyRateDate(date: any): number {
                 return date instanceof Date && Number.isFinite(date.getTime()) ? date.getTime() : undefined;
+            }
+
+            type CurrencyRateControl = CurrencyRateSelect & { getEditable(): boolean; _rateContext?: sap.ui.model.Context };
+
+            /** 换行时各属性依次绑定，等整行就绪后再计算汇率。 */
+            function canUpdateRate(control: CurrencyRateSelect, name: string): boolean {
+                const rate = control.getBinding("rate");
+                if (
+                    control.isBound("rate") &&
+                    (!(control as CurrencyRateControl).getEditable() ||
+                        !(rate instanceof sap.ui.model.PropertyBinding) ||
+                        !rate.isResolved() ||
+                        rate.getBindingMode() !== sap.ui.model.BindingMode.TwoWay)
+                ) {
+                    return false;
+                }
+                if (!control.isBound(name)) {
+                    return true;
+                }
+                const binding = control.getBinding(name);
+                if (!binding?.isResolved()) {
+                    return false;
+                }
+                return (
+                    !binding.isRelative() || !rate?.isRelative() || binding.getModel() !== rate.getModel() || binding.getContext() === (control as CurrencyRateControl)._rateContext
+                );
             }
 
             /**
@@ -1002,7 +1081,7 @@ namespace sap {
                     this.setProperty("date", value);
                     if (previous !== next) {
                         repositories.latestRequest(this);
-                        if (!onlyValue) {
+                        if (!onlyValue && canUpdateRate(this, "date")) {
                             if (previous !== undefined) {
                                 this.setRate(0, true);
                             }
@@ -1012,12 +1091,16 @@ namespace sap {
                     return this;
                 },
                 setCurrency(this: CurrencyRateSelect, value: string, onlyValue: boolean = false): CurrencyRateSelect {
-                    if (this.getCurrency() !== value) {
+                    const previous = this.getCurrency();
+                    if (previous !== value) {
                         repositories.latestRequest(this);
-                        this.setRate(0, true);
+                        const updateRate = canUpdateRate(this, "currency");
+                        if (updateRate && !ibas.strings.isEmpty(previous)) {
+                            this.setRate(0, true);
+                        }
                         this.setProperty("currency", value, true);
-                        this.getCurrencySelect().setSelectedKey(value);
-                        if (!onlyValue) {
+                        this.getCurrencySelect().setBindingValue(value);
+                        if (!onlyValue && updateRate) {
                             this.fireCurrencyChanged({ currency: value });
                         }
                     }
@@ -1028,7 +1111,7 @@ namespace sap {
                     this.setProperty("baseCurrency", value);
                     if (previous !== value) {
                         repositories.latestRequest(this);
-                        if (!onlyValue) {
+                        if (!onlyValue && canUpdateRate(this, "baseCurrency")) {
                             if (!ibas.strings.isEmpty(previous)) {
                                 this.setRate(0, true);
                             }
@@ -1039,22 +1122,17 @@ namespace sap {
                 },
                 init(this: CurrencyRateSelect): void {
                     (<any>sap.ui.core.Control.prototype).init.apply(this, arguments);
-                    this.attachModelContextChange(undefined, (event: sap.ui.base.Event) => {
-                        let source: any = sap.ui.getCore().byId(event.getParameter("id"));
-                        if (source instanceof CurrencyRateSelect) {
-                            if (ibas.objects.isNull(source.getCurrency())) {
-                                if (this.getCurrencySelect().getForceSelection() === true) {
-                                    for (let item of this.getCurrencySelect().getItems()) {
-                                        if (item instanceof SelectItem) {
-                                            if (item.getDefault() === true) {
-                                                this.getCurrencySelect().setSelectedItem(item);
-                                                return;
-                                            }
-                                        }
-                                    }
-                                }
+                    this.attachModelContextChange(undefined, function (this: CurrencyRateSelect): void {
+                        const control = this as CurrencyRateControl;
+                        const context = this.getBinding("rate")?.getContext();
+                        if (context !== control._rateContext) {
+                            control._rateContext = context;
+                            repositories.latestRequest(this);
+                            if (context && this.getCurrency() && canUpdateRate(this, "currency")) {
+                                this.fireCurrencyChanged({ currency: this.getCurrency() });
                             }
                         }
+                        initializeSelectDefault(this.getCurrencySelect());
                     });
                     this.attachCurrencyChanged(undefined, (event: sap.ui.base.Event) => {
                         const source: any = event.getSource();
@@ -1075,12 +1153,12 @@ namespace sap {
                             setCurrencyRateMessage(input, sap.ui.core.ValueState.Error, ibas.i18n.prop("openui5_currency_no_currency"));
                             return;
                         }
-                        if (currency === baseCurrency) {
-                            source.setRate(1);
-                            return;
-                        }
                         if (source.getRate() > 0) {
                             source.setRate(source.getRate());
+                            return;
+                        }
+                        if (currency === baseCurrency) {
+                            source.setRate(1);
                             return;
                         }
                         if (dateKey === undefined) {

@@ -8,6 +8,20 @@
 namespace sap {
     export namespace extension {
         export namespace m {
+            function clearComboSelection(this: ComboBox, event: KeyboardEvent): void {
+                if (!this.getEnabled() || !this.getEditable() || !isSelectionDelete(event) || !this.getBindingValue()) {
+                    return;
+                }
+                const item = this.getSelectedItem();
+                if (this.getValue() !== (item?.getText() ?? this.getBindingValue())) {
+                    return;
+                }
+                event.preventDefault();
+                this.close();
+                this.setBindingValue("");
+                this.fireSelectionChange({ selectedItem: null });
+                this.fireChangeEvent("", { itemPressed: false });
+            }
             /**
              * 下拉框
              */
@@ -15,12 +29,11 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 绑定值 */
-                        bindingValue: { type: "string", defaultValue: null },
+                        bindingValue: { type: "string", defaultValue: null }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取绑定值
                  */
@@ -32,15 +45,28 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: ComboBox, value: string): ComboBox {
-                    let item: any = this.getItemByKey(value);
-                    if (!ibas.objects.isNull(item)) {
+                    const key: string = this.validateProperty("bindingValue", value);
+                    const item = this.getItemByKey(key);
+                    if (item) {
                         this.setSelectedItem(item);
                     } else {
                         (<any>this).setSelection(null);
-                        this.setValue(value);
+                        this.setValue(key);
+                        this.setProperty("selectedKey", key);
                     }
-                    this.setProperty("bindingValue", value);
+                    this.setProperty("bindingValue", key);
                     return this;
+                },
+                setSelectedKey(this: ComboBox, key: string): ComboBox {
+                    return this.setBindingValue(key);
+                },
+                init(this: ComboBox): void {
+                    (<any>sap.m.ComboBox.prototype).init.apply(this, arguments);
+                    this.attachBrowserEvent("keydown", clearComboSelection);
+                },
+                exit(this: ComboBox): void {
+                    this.detachBrowserEvent("keydown", clearComboSelection);
+                    (<any>sap.m.ComboBox.prototype).exit.apply(this, arguments);
                 },
                 /** 重写此方法，设置选中值 */
                 setSelection(this: ComboBox, value: sap.ui.core.Item): ComboBox {
@@ -63,11 +89,11 @@ namespace sap {
                 },
                 applySettings(this: ComboBox, mSettings: any, oScope?: any): ComboBox {
                     sap.m.ComboBox.prototype.applySettings.apply(this, arguments);
-                    if (this.getItems().length === 0) {
+                    if (this.getItems().length === 0 && typeof this.loadItems === "function") {
                         this.loadItems();
                     }
                     return this;
-                },
+                }
             });
             /**
              * 对象属性可选值-下拉框
@@ -128,6 +154,10 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: RepositoryComboBox): RepositoryComboBox {
+                    // UI5 输入过滤时也会调用 loadItems，传入的回调应由原控件执行。
+                    if (typeof arguments[0] === "function") {
+                        return (<any>sap.m.ComboBox.prototype).loadItems.apply(this, arguments);
+                    }
                     const isCurrent = repositories.latestRequest(this);
                     this.destroyItems();
                     repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(), (values) => {
@@ -150,6 +180,10 @@ namespace sap {
                                         })
                                     );
                                 }
+                            }
+                            const key = this.getBindingValue();
+                            if (key && this.getItemByKey(key) && this.getValue() === key) {
+                                this.setBindingValue(key);
                             }
                         }
                     });
@@ -177,6 +211,23 @@ namespace sap {
                     return this;
                 }
             });
+            function initializeMultiDefault(this: MultiComboBox): void {
+                if (this.getBindingValue() || this.getSelectedKeys().length || !getDefaultBinding(this)) {
+                    return;
+                }
+                const keys = this.getItems()
+                    .filter((item) => item instanceof SelectItem && item.getDefault() && item.getEnabled())
+                    .map((item) => item.getKey());
+                if (keys.length) {
+                    this.setBindingValue(keys.join(this.getDataSeparator()));
+                }
+            }
+            /** 仅重新加载选项时保留已选编码，直接销毁选项仍清除选择。 */
+            function reloadMultiItems(input: MultiComboBox): void {
+                const keys = input.getSelectedKeys().slice();
+                input.destroyItems();
+                input.setSelectedKeys(keys);
+            }
             /**
              * 多选下拉框（数据分割符）
              */
@@ -186,12 +237,11 @@ namespace sap {
                         /** 绑定值 */
                         bindingValue: { type: "string", defaultValue: null },
                         /** 数据分隔符 */
-                        dataSeparator: { type: "string", defaultValue: ibas.DATA_SEPARATOR },
+                        dataSeparator: { type: "string", defaultValue: ibas.DATA_SEPARATOR }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取绑定值
                  */
@@ -203,14 +253,16 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: MultiComboBox, value: string): MultiComboBox {
-                    sap.m.MultiComboBox.prototype.setSelectedKeys.apply(this, ibas.objects.isNull(value) ? [value] : [value.split(this.getDataSeparator())]);
-                    this.setProperty("bindingValue", value);
+                    const keys: string = this.validateProperty("bindingValue", value);
+                    this.setSelectedKeys(keys ? keys.split(this.getDataSeparator()) : []);
+                    this.setProperty("bindingValue", keys);
                     return this;
                 },
                 /**
                  * 销毁可选项
                  */
                 destroyItems(this: MultiComboBox): MultiComboBox {
+                    repositories.latestRequest(this);
                     (<any>sap.m.MultiComboBox.prototype).destroyItems.apply(this, arguments);
                     this.setSelectedKeys([]);
                     return this;
@@ -232,29 +284,23 @@ namespace sap {
                 init(this: MultiComboBox): void {
                     // 调用基类构造
                     (<any>sap.m.MultiComboBox.prototype).init.apply(this, arguments);
-                    this.attachSelectionFinish(undefined, (event: sap.ui.base.Event) => {
-                        let source: any = sap.ui.getCore().byId(event.getParameter("id"));
-                        if (source instanceof MultiComboBox) {
-                            let builder: ibas.StringBuilder = new ibas.StringBuilder();
-                            builder.map(null, "");
-                            builder.map(undefined, "");
-                            for (let item of source.getSelectedKeys()) {
-                                if (builder.length > 0) {
-                                    builder.append(source.getDataSeparator());
-                                }
-                                builder.append(item);
-                            }
-                            source.setProperty("bindingValue", builder.toString());
+                    function syncKeys(this: MultiComboBox, event: sap.ui.base.Event): void {
+                        // 直接删除标签时立即同步，弹窗内仍在完成选择时提交。
+                        if (event.getId() === "selectionFinish" || !this.isOpen()) {
+                            this.setProperty("bindingValue", this.getSelectedKeys().join(this.getDataSeparator()));
                         }
-                    });
+                    }
+                    this.attachModelContextChange(undefined, initializeMultiDefault);
+                    this.attachSelectionChange(undefined, syncKeys);
+                    this.attachSelectionFinish(undefined, syncKeys);
                 },
                 applySettings(this: MultiComboBox, mSettings: any, oScope?: any): MultiComboBox {
                     sap.m.MultiComboBox.prototype.applySettings.apply(this, arguments);
-                    if (this.getItems().length === 0) {
+                    if (this.getItems().length === 0 && typeof this.loadItems === "function") {
                         this.loadItems();
                     }
                     return this;
-                },
+                }
             });
             /**
              * 对象属性可选值-多择框
@@ -265,23 +311,22 @@ namespace sap {
                         /** 对象数据信息 */
                         dataInfo: { type: "any" },
                         /** 属性名称 */
-                        propertyName: { type: "string" },
+                        propertyName: { type: "string" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取数据信息
                  */
-                getDataInfo(this: PropertyMultiComboBox): { code: string, name?: string } | string {
+                getDataInfo(this: PropertyMultiComboBox): { code: string; name?: string } | string {
                     return this.getProperty("dataInfo");
                 },
                 /**
                  * 设置数据信息
                  * @param value 数据信息
                  */
-                setDataInfo(this: PropertyMultiComboBox, value: { code: string, name?: string } | string): PropertyMultiComboBox {
+                setDataInfo(this: PropertyMultiComboBox, value: { code: string; name?: string } | string): PropertyMultiComboBox {
                     return this.setProperty("dataInfo", value);
                 },
                 /**
@@ -301,7 +346,10 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: PropertyMultiComboBox): PropertyMultiComboBox {
-                    this.destroyItems();
+                    if (typeof arguments[0] === "function") {
+                        return (<any>sap.m.MultiComboBox.prototype).loadItems.apply(this, arguments);
+                    }
+                    reloadMultiItems(this);
                     const isCurrent = repositories.latestRequest(this);
                     const dataInfo = this.getDataInfo();
                     const bindingPath = this.getBindingPath("bindingValue");
@@ -309,12 +357,12 @@ namespace sap {
                     if (typeof boInfo === "string") {
                         boInfo = {
                             code: boInfo,
-                            name: undefined,
+                            name: undefined
                         };
                     } else if (typeof boInfo === "function") {
                         boInfo = {
                             code: ibas.objects.typeOf(boInfo).BUSINESS_OBJECT_CODE,
-                            name: undefined,
+                            name: undefined
                         };
                     }
                     if (!boInfo || !boInfo.code) {
@@ -329,7 +377,6 @@ namespace sap {
                     if (ibas.strings.isEmpty(propertyName)) {
                         return this;
                     }
-                    // this.destroyItems(); // 删除后记忆就不对了
                     let boRepository: shell.bo.IBORepositoryShell = ibas.boFactory.create(shell.bo.BO_REPOSITORY_SHELL);
                     boRepository.fetchBizObjectInfo({
                         user: ibas.variablesManager.getValue(ibas.VARIABLE_NAME_USER_CODE),
@@ -368,16 +415,20 @@ namespace sap {
                                                             sItem.setDefault(item.default);
                                                         }
                                                     } else {
-                                                        this.addItem(new SelectItem("", {
-                                                            key: item.value,
-                                                            text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
-                                                            default: item.default,
-                                                        }));
+                                                        this.addItem(
+                                                            new SelectItem("", {
+                                                                key: item.value,
+                                                                text: ibas.strings.isEmpty(item.description) ? item.value : item.description,
+                                                                default: item.default
+                                                            })
+                                                        );
                                                     }
                                                 }
-                                            } break;
+                                            }
+                                            break;
                                         }
                                     }
+                                    initializeMultiDefault.call(this);
                                     return;
                                 }
                             } catch (error) {
@@ -393,7 +444,7 @@ namespace sap {
                     }
                     MultiComboBox.prototype.applySettings.apply(this, arguments);
                     return this;
-                },
+                }
             });
             /**
              * 对象属性可选值-多择框
@@ -454,8 +505,11 @@ namespace sap {
                  * 加载可选值
                  */
                 loadItems(this: RepositoryMultiComboBox): RepositoryMultiComboBox {
+                    if (typeof arguments[0] === "function") {
+                        return (<any>sap.m.MultiComboBox.prototype).loadItems.apply(this, arguments);
+                    }
+                    reloadMultiItems(this);
                     const isCurrent = repositories.latestRequest(this);
-                    this.destroyItems();
                     repository.fetch(this.getRepository(), this.getDataInfo(), this.getCriteria(), (values) => {
                         if (!isCurrent()) {
                             return;

@@ -15,12 +15,11 @@ namespace sap {
                 metadata: {
                     properties: {
                         /** 绑定值 */
-                        bindingValue: { type: "boolean", defaultValue: false },
+                        bindingValue: { type: "boolean", defaultValue: false }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {},
                 /**
                  * 获取绑定值
                  */
@@ -62,6 +61,13 @@ namespace sap {
                     }
                 },
                 renderer: {},
+                /** UI5 在点击后立即发出 select，待确认的值还未写入。 */
+                fireSelect(this: TipsCheckBox, parameters: { selected: boolean }): TipsCheckBox {
+                    if (!ibas.strings.isEmpty(this.getTipsOnSelection()) && parameters?.selected !== this.getSelected()) {
+                        return this;
+                    }
+                    return (<any>CheckBox.prototype).fireSelect.apply(this, arguments);
+                },
                 /**
                  * 设置绑定值
                  * @param value 值
@@ -69,7 +75,8 @@ namespace sap {
                 setSelected(this: TipsCheckBox, value: boolean): TipsCheckBox {
                     if (ibas.strings.isEmpty(this.getTipsOnSelection())) {
                         return this.setBindingValue(value);
-                    } else {
+                    } else if (value !== this.getSelected()) {
+                        const model = this.getModel();
                         const context = this.getBindingContext();
                         const isCurrent = repositories.latestRequest(this);
                         MessageBox.show(ibas.i18n.prop(value === true ? "openui5_do_action_continue" : "openui5_undo_action_continue", this.getTipsOnSelection()), {
@@ -77,8 +84,9 @@ namespace sap {
                             title: this.getText(),
                             actions: [ibas.emMessageAction.YES, ibas.emMessageAction.NO],
                             onCompleted: (action) => {
-                                if (action === ibas.emMessageAction.YES && isCurrent() && this.getBindingContext() === context) {
+                                if (action === ibas.emMessageAction.YES && isCurrent() && this.getModel() === model && this.getBindingContext() === context) {
                                     this.setBindingValue(value);
+                                    this.fireSelect({ selected: value });
                                 }
                             }
                         });

@@ -9,15 +9,16 @@ namespace sap {
     export namespace extension {
         /** 组件工厂 */
         export namespace factories {
-            const generatedProperties = new WeakMap<sap.ui.core.Control, sap.ui.core.Element[]>();
+            type PropertyOwner = sap.ui.core.Control & { _generatedProperties?: sap.ui.core.Element[] };
 
             /** 仅移除上一次根据元数据生成的控件。 */
             export function regenerateProperties(owner: sap.ui.core.Control): <T extends sap.ui.core.Element>(element: T) => T {
-                for (const element of generatedProperties.get(owner) ?? []) {
+                const control = owner as PropertyOwner;
+                for (const element of control._generatedProperties ?? []) {
                     element.destroy();
                 }
                 const generated: sap.ui.core.Element[] = [];
-                generatedProperties.set(owner, generated);
+                control._generatedProperties = generated;
                 return <T extends sap.ui.core.Element>(element: T): T => {
                     if (element) {
                         generated.push(element);
@@ -26,13 +27,14 @@ namespace sap {
                 };
             }
 
-            const valueHelpTriggers = new WeakMap<sap.m.Input, { data: ibas.Bindable; listener: ibas.IPropertyChangedListener }>();
+            type TriggerInput = sap.m.Input & { _valueHelpTrigger?: { data: ibas.Bindable; listener: ibas.IPropertyChangedListener } };
 
             export function detachValueHelpTrigger(input: sap.m.Input): void {
-                const trigger = valueHelpTriggers.get(input);
+                const control = input as TriggerInput;
+                const trigger = control._valueHelpTrigger;
                 if (trigger) {
                     trigger.data.removeListener(trigger.listener);
-                    valueHelpTriggers.delete(input);
+                    delete control._valueHelpTrigger;
                 }
             }
 
@@ -279,26 +281,17 @@ namespace sap {
                             return new sap.extension.m.MultiComboBox("", {
                                 required: property.required,
                                 editable: property.authorised === ibas.emAuthoriseType.ALL ? true : false,
-                                items: items,
+                                items: items
                             }).bindProperty("bindingValue", bindInfo);
-                        } else {
-                            return force === true ? new sap.extension.m.Select("", {
+                        } else if (force) {
+                            return new sap.extension.m.Select("", {
                                 forceSelection: true,
                                 required: property.required,
                                 editable: property.authorised === ibas.emAuthoriseType.ALL ? true : false,
-                                items: items,
-                                modelContextChange(this: sap.m.Select, event: sap.ui.base.Event): void {
-                                    let data: any = this.getBindingContext()?.getObject();
-                                    if (!ibas.objects.isNull(data)) {
-                                        let binding: any = this.getBinding("bindingValue");
-                                        if (binding instanceof sap.ui.model.PropertyBinding) {
-                                            if (binding.getValue() === undefined) {
-                                                binding.setValue(this.getSelectedKey());
-                                            }
-                                        }
-                                    }
-                                }
-                            }).bindProperty("bindingValue", bindInfo) : new sap.extension.m.ComboBox("", {
+                                items: items
+                            }).bindProperty("bindingValue", bindInfo);
+                        } else {
+                            return new sap.extension.m.ComboBox("", {
                                 required: property.required,
                                 editable: property.authorised === ibas.emAuthoriseType.ALL ? true : false,
                                 items: items,
@@ -313,9 +306,8 @@ namespace sap {
                                             source.setValueState(sap.ui.core.ValueState.None);
                                         }
                                     }
-                                },
+                                }
                             }).bindProperty("bindingValue", bindInfo);
-
                         }
                     } else if (ibas.strings.equalsIgnoreCase(property.dataType, "Memo")) {
                         return new sap.extension.m.TextArea("", {
@@ -331,10 +323,9 @@ namespace sap {
                         // 自动触发选择
                         if (input instanceof m.Input && property.valueChooseType === ibas.emChooseType.SINGLE && !ibas.strings.isEmpty(property.triggerByProperty)) {
                             input.attachModelContextChange(undefined, (event: sap.ui.base.Event): void => {
-                                const source = event.getSource() as m.Input;
+                                const source = event.getSource() as TriggerInput;
                                 const data = source.getBindingContext()?.getObject();
-                                const previous = valueHelpTriggers.get(source);
-                                if (previous?.data === data) {
+                                if (source._valueHelpTrigger?.data === data) {
                                     return;
                                 }
                                 detachValueHelpTrigger(source);
@@ -368,7 +359,7 @@ namespace sap {
                                     }
                                 };
                                 data.registerListener(listener);
-                                valueHelpTriggers.set(source, { data, listener });
+                                source._valueHelpTrigger = { data, listener };
                             });
                         }
                         // 是否可修改
