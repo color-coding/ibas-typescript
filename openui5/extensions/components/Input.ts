@@ -420,17 +420,18 @@ namespace sap {
                  */
                 setBindingValue(this: RepositoryInput, value: string): RepositoryInput {
                     if (this.getDescribeValue() === true) {
-                        if (this.getBindingValue() !== value || this.getSelectedKey() !== value) {
+                        const bindingKey: string = this.validateProperty("bindingValue", value);
+                        if (this.getBindingValue() !== bindingKey || this.getSelectedKey() !== bindingKey) {
                             repositories.latestRequest(this);
                             this.setProperty("selectedKey", value);
                             this.setProperty("bindingValue", value);
                             this.destroyTooltip();
-                            const item = ibas.strings.isEmpty(value) ? null : this.getSuggestionItemByKey(String(value));
+                            const item = ibas.strings.isEmpty(bindingKey) ? null : this.getSuggestionItemByKey(bindingKey);
                             (<any>this).setAssociation("selectedItem", item ?? null, true);
                             const text = item instanceof sap.ui.core.ListItem ? item.getAdditionalText() || item.getText() : item?.getText();
-                            showInputDescription(this, value, text ?? (ibas.strings.isEmpty(value) ? "" : String(value)));
+                            showInputDescription(this, bindingKey, text ?? bindingKey ?? "");
                             const dataInfo = this.getDataInfo();
-                            if (!item && !ibas.strings.isEmpty(value) && dataInfo?.text && dataInfo.key !== dataInfo.text) {
+                            if (!item && !ibas.strings.isEmpty(bindingKey) && dataInfo?.text && dataInfo.key !== dataInfo.text) {
                                 this.describeValue(value);
                             }
                         }
@@ -459,6 +460,8 @@ namespace sap {
                 },
                 describeValue(this: RepositoryInput, value: string): void {
                     const isCurrent = repositories.latestRequest(this);
+                    // 模型传入的数字和 UI5 实际保存的属性值可能类型不同。
+                    const bindingKey = this.getBindingValue();
                     const dataInfo = this.getDataInfo();
                     if (!dataInfo) {
                         return;
@@ -469,7 +472,7 @@ namespace sap {
                     if (!(criteria instanceof ibas.Criteria)) {
                         criteria = new ibas.Criteria();
                         criteria.noChilds = true;
-                        for (const key of String(value).split(ibas.DATA_SEPARATOR)) {
+                        for (const key of bindingKey.split(ibas.DATA_SEPARATOR)) {
                             if (ibas.strings.isEmpty(key)) {
                                 continue;
                             }
@@ -487,7 +490,7 @@ namespace sap {
                     repository.batchFetch(boRepository, dataInfo, criteria, (values) => {
                         if (
                             !isCurrent() ||
-                            this.getBindingValue() !== value ||
+                            this.getBindingValue() !== bindingKey ||
                             this.getRepository() !== boRepository ||
                             this.getDataInfo() !== dataInfo ||
                             this.getDescribeCriteria() !== configuredCriteria
@@ -499,7 +502,7 @@ namespace sap {
                             return;
                         }
                         const text = values.map((item) => item.text || item.key).join(ibas.DATA_SEPARATOR + " ");
-                        showInputDescription(this, value, text || String(value));
+                        showInputDescription(this, bindingKey, text || bindingKey);
                     });
                 },
                 applySettings(this: RepositoryInput, mSettings: any, oScope?: any): RepositoryInput {

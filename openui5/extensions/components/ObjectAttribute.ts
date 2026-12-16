@@ -293,11 +293,12 @@ namespace sap {
                  * @param value 值
                  */
                 setBindingValue(this: PropertyObjectAttribute, value: string): PropertyObjectAttribute {
-                    if (this.getBindingValue() !== value) {
+                    const bindingKey: string = this.validateProperty("bindingValue", value);
+                    if (this.getBindingValue() !== bindingKey) {
                         repositories.latestRequest(this);
-                        ObjectAttribute.prototype.setBindingValue.apply(this, arguments);
-                        this.setTooltip(ibas.strings.isEmpty(value) ? "" : String(value));
-                        if (ibas.strings.isEmpty(value)) {
+                        ObjectAttribute.prototype.setBindingValue.call(this, bindingKey);
+                        this.setTooltip(bindingKey ?? "");
+                        if (ibas.strings.isEmpty(bindingKey)) {
                             return this;
                         }
                         let boInfo: { code: string; name?: string } | string | Function = this.getDataInfo();
@@ -326,7 +327,7 @@ namespace sap {
                         }
                         this.setPropertyName(propertyName);
                         // 描述
-                        this.describeValue(value);
+                        this.describeValue(bindingKey);
                     }
                 },
                 describeValue(this: PropertyObjectAttribute, value: string): void {
