@@ -23,7 +23,12 @@ namespace sap {
                 },
                 renderer: {},
                 setSelectedItem(this: RegionComboBox, value: sap.ui.core.Item): RegionComboBox {
+                    const previousKey = this.getSelectedKey();
+                    const previousValue = this.getValue();
                     ComboBox.prototype.setSelectedItem.apply(this, arguments);
+                    if (this.getSelectedKey() === previousKey && this.getValue() === previousValue) {
+                        return this;
+                    }
                     this.fireSelectionChange({
                         selectedItem: value
                     });
@@ -127,12 +132,11 @@ namespace sap {
                         /** 数据地址 */
                         dataUrl: { type: "string", defaultValue: "country.json" },
                         /** 过滤器（属性名称或方法） */
-                        filter: { type: "any", defaultValue: undefined },
+                        filter: { type: "any", defaultValue: undefined }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
             /** 下拉框-地区-省 */
             RegionComboBox.extend("sap.extension.m.ProvinceComboBox", {
@@ -141,12 +145,11 @@ namespace sap {
                         /** 数据地址 */
                         dataUrl: { type: "string", defaultValue: "province.json" },
                         /** 过滤器（属性名称或方法） */
-                        filter: { type: "any", defaultValue: undefined },
+                        filter: { type: "any", defaultValue: undefined }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
             /** 下拉框-地区-市 */
             RegionComboBox.extend("sap.extension.m.CityComboBox", {
@@ -155,12 +158,11 @@ namespace sap {
                         /** 数据地址 */
                         dataUrl: { type: "string", defaultValue: "city.json" },
                         /** 过滤器（属性名称或方法） */
-                        filter: { type: "any", defaultValue: "provinceCode" },
+                        filter: { type: "any", defaultValue: "provinceCode" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
             /** 下拉框-地区-区 */
             RegionComboBox.extend("sap.extension.m.DistrictComboBox", {
@@ -169,12 +171,11 @@ namespace sap {
                         /** 数据地址 */
                         dataUrl: { type: "string", defaultValue: "district.json" },
                         /** 过滤器（属性名称或方法） */
-                        filter: { type: "any", defaultValue: "cityCode" },
+                        filter: { type: "any", defaultValue: "cityCode" }
                     },
                     events: {}
                 },
-                renderer: {
-                },
+                renderer: {}
             });
             /**
              * 地址区
@@ -211,28 +212,28 @@ namespace sap {
                         /** 邮编-是否可见 */
                         zipCodeVisible: { type: "boolean", defaultValue: false },
                         /** 排列方向 */
-                        orientation: { type: "sap.ui.core.Orientation", defaultValue: sap.ui.core.Orientation.Vertical },
+                        orientation: { type: "sap.ui.core.Orientation", defaultValue: sap.ui.core.Orientation.Vertical }
                     },
                     aggregations: {
-                        "_country": { type: "sap.extension.m.CountryComboBox", multiple: false },
-                        "_province": { type: "sap.extension.m.ProvinceComboBox", multiple: false },
-                        "_city": { type: "sap.extension.m.CityComboBox", multiple: false },
-                        "_district": { type: "sap.extension.m.DistrictComboBox", multiple: false },
-                        "_street": { type: "sap.extension.m.Input", multiple: false },
-                        "_zipcode": { type: "sap.extension.m.Input", multiple: false },
+                        _country: { type: "sap.extension.m.CountryComboBox", multiple: false },
+                        _province: { type: "sap.extension.m.ProvinceComboBox", multiple: false },
+                        _city: { type: "sap.extension.m.CityComboBox", multiple: false },
+                        _district: { type: "sap.extension.m.DistrictComboBox", multiple: false },
+                        _street: { type: "sap.extension.m.Input", multiple: false },
+                        _zipcode: { type: "sap.extension.m.Input", multiple: false }
                     },
                     events: {
-                        "addressChange": {
+                        addressChange: {
                             parameters: {
                                 trigger: {
-                                    type: "string",
+                                    type: "string"
                                 },
                                 address: {
-                                    type: "string",
+                                    type: "string"
                                 }
                             }
-                        },
-                    },
+                        }
+                    }
                 },
                 renderer: function (this: AddressArea, oRm: sap.ui.core.RenderManager, oControl: AddressArea): void {
                     oRm.openStart("div", oControl);
@@ -264,22 +265,71 @@ namespace sap {
                 },
                 applySettings(this: AddressArea): void {
                     (<any>core.EditableControl.prototype).applySettings.apply(this, arguments);
-                    this.setAggregation("_country", new CountryComboBox("", {
-                        visible: this.getCountryVisible(),
-                        language: this.getLanguage(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_country"),
-                        selectionChange: (event: sap.ui.base.Event) => {
-                            this.setBusy(true);
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            let country: string = combobox.getSelectedKey();
-                            if (ibas.objects.isNull(country)) {
-                                country = "";
+                    this.setAggregation(
+                        "_country",
+                        new CountryComboBox("", {
+                            visible: this.getCountryVisible(),
+                            language: this.getLanguage(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_country"),
+                            selectionChange: (event: sap.ui.base.Event) => {
+                                this.setBusy(true);
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                let country: string = combobox.getSelectedKey();
+                                if (ibas.objects.isNull(country)) {
+                                    country = "";
+                                }
+                                (<RegionComboBox>this.getAggregation("_province", undefined))
+                                    .setDataUrl(ibas.strings.format("{0}/{1}", country, "province.json"))
+                                    .initItems(undefined, (combobox) => {
+                                        let text: string = this.getProvince();
+                                        if (!ibas.strings.isEmpty(text)) {
+                                            for (let item of combobox.getItems()) {
+                                                if (ibas.strings.equals(item.getText(), text)) {
+                                                    combobox.setSelectedItem(item);
+                                                    return;
+                                                }
+                                            }
+                                            combobox.setValue(text);
+                                        }
+                                    });
+                                (<RegionComboBox>this.getAggregation("_city", undefined)).setDataUrl(ibas.strings.format("{0}/{1}", country, "city.json")).destroyItems();
+                                (<RegionComboBox>this.getAggregation("_district", undefined)).setDataUrl(ibas.strings.format("{0}/{1}", country, "district.json")).destroyItems();
+                                this.setBusy(false);
+                            },
+                            change: (event: sap.ui.base.Event) => {
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                this.setProperty("country", combobox.getValue());
+                                this.setAddress();
                             }
-                            (<RegionComboBox>this.getAggregation("_province", undefined))
-                                .setDataUrl(ibas.strings.format("{0}/{1}", country, "province.json"))
-                                .initItems(undefined, (combobox) => {
-                                    let text: string = this.getProvince();
+                        }).initItems(undefined, (combobox) => {
+                            let text: string = this.getCountry();
+                            if (!ibas.strings.isEmpty(text)) {
+                                for (let item of combobox.getItems()) {
+                                    if (ibas.strings.equals(item.getText(), text)) {
+                                        combobox.setSelectedItem(item);
+                                        break;
+                                    }
+                                }
+                            } else if (this.getCountryVisible() === false) {
+                                if (combobox.getItems().length > 0) {
+                                    combobox.setSelectedItem(combobox.getFirstItem());
+                                }
+                            }
+                        })
+                    );
+                    this.setAggregation(
+                        "_province",
+                        new ProvinceComboBox("", {
+                            visible: this.getProvinceVisible(),
+                            language: this.getLanguage(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_province"),
+                            selectionChange: (event: sap.ui.base.Event) => {
+                                this.setBusy(true);
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                (<RegionComboBox>this.getAggregation("_city", undefined)).initItems(combobox.getSelectedKey(), (combobox) => {
+                                    let text: string = this.getCity();
                                     if (!ibas.strings.isEmpty(text)) {
                                         for (let item of combobox.getItems()) {
                                             if (ibas.strings.equals(item.getText(), text)) {
@@ -290,134 +340,99 @@ namespace sap {
                                         combobox.setValue(text);
                                     }
                                 });
-                            (<RegionComboBox>this.getAggregation("_city", undefined))
-                                .setDataUrl(ibas.strings.format("{0}/{1}", country, "city.json"))
-                                .destroyItems();
-                            (<RegionComboBox>this.getAggregation("_district", undefined))
-                                .setDataUrl(ibas.strings.format("{0}/{1}", country, "district.json"))
-                                .destroyItems();
-                            this.setBusy(false);
-                        },
-                        change: (event: sap.ui.base.Event) => {
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            this.setProperty("country", combobox.getValue());
-                            this.setAddress();
-                        }
-                    }).initItems(undefined, (combobox) => {
-                        let text: string = this.getCountry();
-                        if (!ibas.strings.isEmpty(text)) {
-                            for (let item of combobox.getItems()) {
-                                if (ibas.strings.equals(item.getText(), text)) {
-                                    combobox.setSelectedItem(item);
-                                    break;
-                                }
-                            }
-                        } else if (this.getCountryVisible() === false) {
-                            if (combobox.getItems().length > 0) {
-                                combobox.setSelectedItem(combobox.getFirstItem());
-                            }
-                        }
-                    }));
-                    this.setAggregation("_province", new ProvinceComboBox("", {
-                        visible: this.getProvinceVisible(),
-                        language: this.getLanguage(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_province"),
-                        selectionChange: (event: sap.ui.base.Event) => {
-                            this.setBusy(true);
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            (<RegionComboBox>this.getAggregation("_city", undefined)).initItems(combobox.getSelectedKey(), (combobox) => {
-                                let text: string = this.getCity();
-                                if (!ibas.strings.isEmpty(text)) {
-                                    for (let item of combobox.getItems()) {
-                                        if (ibas.strings.equals(item.getText(), text)) {
-                                            combobox.setSelectedItem(item);
-                                            return;
-                                        }
-                                    }
-                                    combobox.setValue(text);
-                                }
-                            });
-                            (<RegionComboBox>this.getAggregation("_district", undefined)).destroyItems();
-                            this.setBusy(false);
-                        },
-                        change: (event: sap.ui.base.Event) => {
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            this.setProperty("province", combobox.getValue());
-                            this.setAddress();
-                        }
-                    }));
-                    this.setAggregation("_city", new CityComboBox("", {
-                        visible: this.getCityVisible(),
-                        language: this.getLanguage(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_city"),
-                        selectionChange: (event: sap.ui.base.Event) => {
-                            this.setBusy(true);
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            (<RegionComboBox>this.getAggregation("_district", undefined)).initItems(combobox.getSelectedKey(), (combobox) => {
-                                let text: string = this.getDistrict();
-                                if (!ibas.strings.isEmpty(text)) {
-                                    for (let item of combobox.getItems()) {
-                                        if (ibas.strings.equals(item.getText(), text)) {
-                                            combobox.setSelectedItem(item);
-                                            return;
-                                        }
-                                    }
-                                    combobox.setValue(text);
-                                }
-                            });
-                            this.setBusy(false);
-                        },
-                        change: (event: sap.ui.base.Event) => {
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            this.setProperty("city", combobox.getValue());
-                            this.setAddress();
-                        }
-                    }));
-                    this.setAggregation("_district", new DistrictComboBox("", {
-                        visible: this.getDistrictVisible(),
-                        language: this.getLanguage(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_district"),
-                        selectionChange: (event: sap.ui.base.Event) => {
-                            this.setBusy(true);
-                            // 不显示街道时，触发地址变化
-                            if (this.getStreetVisible() !== true) {
+                                (<RegionComboBox>this.getAggregation("_district", undefined)).destroyItems();
+                                this.setBusy(false);
+                            },
+                            change: (event: sap.ui.base.Event) => {
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                this.setProperty("province", combobox.getValue());
                                 this.setAddress();
                             }
-                            this.setBusy(false);
-                        },
-                        change: (event: sap.ui.base.Event) => {
-                            let combobox: RegionComboBox = <RegionComboBox>event.getSource();
-                            this.setProperty("district", combobox.getValue());
-                            this.setAddress();
-                        }
-                    }));
-                    this.setAggregation("_street", new Input("", {
-                        visible: this.getStreetVisible(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_street"),
-                        change: (event: sap.ui.base.Event) => {
-                            this.setBusy(true);
-                            let input: Input = <Input>event.getSource();
-                            this.setProperty("street", input.getValue());
-                            // 显示街道时，触发地址变化
-                            if (this.getStreetVisible() === true) {
+                        })
+                    );
+                    this.setAggregation(
+                        "_city",
+                        new CityComboBox("", {
+                            visible: this.getCityVisible(),
+                            language: this.getLanguage(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_city"),
+                            selectionChange: (event: sap.ui.base.Event) => {
+                                this.setBusy(true);
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                (<RegionComboBox>this.getAggregation("_district", undefined)).initItems(combobox.getSelectedKey(), (combobox) => {
+                                    let text: string = this.getDistrict();
+                                    if (!ibas.strings.isEmpty(text)) {
+                                        for (let item of combobox.getItems()) {
+                                            if (ibas.strings.equals(item.getText(), text)) {
+                                                combobox.setSelectedItem(item);
+                                                return;
+                                            }
+                                        }
+                                        combobox.setValue(text);
+                                    }
+                                });
+                                this.setBusy(false);
+                            },
+                            change: (event: sap.ui.base.Event) => {
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                this.setProperty("city", combobox.getValue());
                                 this.setAddress();
                             }
-                            this.setBusy(false);
-                        }
-                    }));
-                    this.setAggregation("_zipcode", new Input("", {
-                        visible: this.getZipCodeVisible(),
-                        width: "100%",
-                        placeholder: ibas.i18n.prop("openui5_zipcode"),
-                        change: (event: sap.ui.base.Event) => {
-                            let input: Input = <Input>event.getSource();
-                            this.setProperty("zipCode", input.getValue());
-                        }
-                    }));
+                        })
+                    );
+                    this.setAggregation(
+                        "_district",
+                        new DistrictComboBox("", {
+                            visible: this.getDistrictVisible(),
+                            language: this.getLanguage(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_district"),
+                            selectionChange: (event: sap.ui.base.Event) => {
+                                this.setBusy(true);
+                                // 不显示街道时，触发地址变化
+                                if (this.getStreetVisible() !== true) {
+                                    this.setAddress();
+                                }
+                                this.setBusy(false);
+                            },
+                            change: (event: sap.ui.base.Event) => {
+                                let combobox: RegionComboBox = <RegionComboBox>event.getSource();
+                                this.setProperty("district", combobox.getValue());
+                                this.setAddress();
+                            }
+                        })
+                    );
+                    this.setAggregation(
+                        "_street",
+                        new Input("", {
+                            visible: this.getStreetVisible(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_street"),
+                            change: (event: sap.ui.base.Event) => {
+                                this.setBusy(true);
+                                let input: Input = <Input>event.getSource();
+                                this.setProperty("street", input.getValue());
+                                // 显示街道时，触发地址变化
+                                if (this.getStreetVisible() === true) {
+                                    this.setAddress();
+                                }
+                                this.setBusy(false);
+                            }
+                        })
+                    );
+                    this.setAggregation(
+                        "_zipcode",
+                        new Input("", {
+                            visible: this.getZipCodeVisible(),
+                            width: "100%",
+                            placeholder: ibas.i18n.prop("openui5_zipcode"),
+                            change: (event: sap.ui.base.Event) => {
+                                let input: Input = <Input>event.getSource();
+                                this.setProperty("zipCode", input.getValue());
+                            }
+                        })
+                    );
                 },
                 /** 是否可编辑 */
                 getLanguage(this: AddressArea): string {
@@ -536,23 +551,23 @@ namespace sap {
                     let builder: ibas.StringBuilder = new ibas.StringBuilder();
                     builder.map(undefined, "");
                     builder.map(null, "");
-                    let contorl: sap.m.InputBase = (<sap.m.InputBase>this.getAggregation("_country", undefined));
+                    let contorl: sap.m.InputBase = <sap.m.InputBase>this.getAggregation("_country", undefined);
                     if (contorl.getVisible() === true) {
                         builder.append(contorl.getValue());
                     }
-                    contorl = (<sap.m.InputBase>this.getAggregation("_province", undefined));
+                    contorl = <sap.m.InputBase>this.getAggregation("_province", undefined);
                     if (contorl.getVisible() === true) {
                         builder.append(contorl.getValue());
                     }
-                    contorl = (<sap.m.InputBase>this.getAggregation("_city", undefined));
+                    contorl = <sap.m.InputBase>this.getAggregation("_city", undefined);
                     if (contorl.getVisible() === true) {
                         builder.append(contorl.getValue());
                     }
-                    contorl = (<sap.m.InputBase>this.getAggregation("_district", undefined));
+                    contorl = <sap.m.InputBase>this.getAggregation("_district", undefined);
                     if (contorl.getVisible() === true) {
                         builder.append(contorl.getValue());
                     }
-                    contorl = (<sap.m.InputBase>this.getAggregation("_street", undefined));
+                    contorl = <sap.m.InputBase>this.getAggregation("_street", undefined);
                     if (contorl.getVisible() === true) {
                         builder.append(contorl.getValue());
                     }
@@ -625,7 +640,7 @@ namespace sap {
                 detachAddressChange(this: AddressArea, fnFunction: Function, oListener?: any): AddressArea {
                     this.detachEvent("addressChange", fnFunction, oListener);
                     return this;
-                },
+                }
             });
         }
     }

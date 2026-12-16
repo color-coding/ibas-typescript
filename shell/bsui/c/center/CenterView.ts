@@ -103,6 +103,33 @@ namespace shell {
                 return viewName;
             };
 
+            /** 按视图标识同步标题，避免视图持有页面或页签。 */
+            function onViewTitleChanged(this: ibas.IView, value: string): void {
+                const page = sap.ui.getCore().byId(this.id);
+                if (!(page instanceof sap.m.Page) || page.isDestroyed()) {
+                    return;
+                }
+                const parent = page.getParent();
+                if (parent instanceof sap.m.TabContainerItem) {
+                    const viewName = viewDataKeys(this);
+                    if (ibas.strings.isEmpty(viewName)) {
+                        parent.setAdditionalText(undefined);
+                        parent.setName(value);
+                    } else {
+                        parent.setName(viewName);
+                        parent.setAdditionalText(value);
+                    }
+                } else {
+                    page.setTitle(value);
+                    if (!page.getShowHeader() && parent instanceof sap.m.NavContainer && parent.getCurrentPage() === page) {
+                        const title = sap.ui.getCore().byId(UI_MAIN_TITLE);
+                        if (title instanceof sap.m.Title) {
+                            title.setText(value);
+                        }
+                    }
+                }
+            }
+
             /**
              * 视图-中心
              */
@@ -606,14 +633,6 @@ namespace shell {
                                 }
                             })
                         );
-                        // 接管title属性定义
-                        if (!(this.pageContainer instanceof sap.m.TabContainer)) {
-                            Object.defineProperty(view, "title", {
-                                configurable: true,
-                                get: () => page.getTitle(),
-                                set: (value: string) => page.setTitle(value)
-                            });
-                        }
                     }
                     return page;
                 }
@@ -876,26 +895,13 @@ namespace shell {
                                 } else if (view instanceof ibas.BOViewView) {
                                     containerItem.setIcon("sap-icon://vds-file");
                                 }
-                                // 接管title属性定义
-                                Object.defineProperty(view, "title", {
-                                    configurable: true,
-                                    get: function (): string {
-                                        return containerItem.getName();
-                                    },
-                                    set: function (value: string): void {
-                                        let viewName: string = viewDataKeys(view);
-                                        if (!ibas.strings.isEmpty(viewName)) {
-                                            containerItem.setName(viewName);
-                                            containerItem.setAdditionalText(value);
-                                        } else {
-                                            containerItem.setAdditionalText(undefined);
-                                            containerItem.setName(value);
-                                        }
-                                    }
-                                });
                                 this.pageContainer.addPage(containerItem);
                             } else {
                                 this.pageContainer.addPage(container);
+                            }
+                            view.titleChangedEvent = onViewTitleChanged;
+                            if (!ibas.strings.isEmpty(view.title)) {
+                                view.titleChangedEvent(view.title);
                             }
                             // 设置焦点到此控件
                             setTimeout(() => {
@@ -1137,7 +1143,8 @@ namespace shell {
                                 new sap.m.MessageStrip("", {
                                     text: ibas.i18n.prop("shell_initialize_query_panel"),
                                     type: sap.ui.core.MessageType.Warning
-                                })]
+                                })
+                            ]
                         });
                         embeddedView.embedded(strip);
                         // 运行查询面板
@@ -1240,6 +1247,9 @@ namespace shell {
                         view.onClosed();
                         return;
                     }
+                    if (view.titleChangedEvent === onViewTitleChanged) {
+                        view.titleChangedEvent = undefined;
+                    }
                     const viewContent = sap.ui.getCore().byId(view.id);
                     if (!viewContent || viewContent.isDestroyed()) {
                         return;
@@ -1255,15 +1265,6 @@ namespace shell {
                     }
                     const parent = viewContent.getParent();
                     const tab = viewContent instanceof sap.m.TabContainerItem ? viewContent : parent;
-                    const title = Object.getOwnPropertyDescriptor(view, "title");
-                    if (title?.get && title.configurable) {
-                        Object.defineProperty(view, "title", {
-                            configurable: true,
-                            enumerable: title.enumerable,
-                            writable: true,
-                            value: tab instanceof sap.m.TabContainerItem ? tab.getAdditionalText() || view.title : view.title
-                        });
-                    }
                     if (tab instanceof sap.m.TabContainerItem) {
                         const container = tab.getParent();
                         if (container instanceof sap.m.TabContainer) {

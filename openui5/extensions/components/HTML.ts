@@ -126,17 +126,17 @@ namespace sap {
                     return result.join("");
                 }
             });
-            const ownedFrameSources = new WeakMap<FrameHTML, { url: string; pdf: boolean }>();
+            type FrameWithSource = FrameHTML & { _ownedFrameSource?: { url: string; pdf: boolean } };
 
-            function releaseFrameSource(control: FrameHTML): void {
-                const source = ownedFrameSources.get(control);
+            function releaseFrameSource(control: FrameWithSource): void {
+                const source = control._ownedFrameSource;
                 if (source) {
                     URL.revokeObjectURL(source.url);
-                    ownedFrameSources.delete(control);
+                    delete control._ownedFrameSource;
                 }
             }
 
-            function renderFrame(control: FrameHTML, source: string): void {
+            function renderFrame(control: FrameWithSource, source: string): void {
                 let content = "";
                 if (source) {
                     const iframe = document.createElement("iframe");
@@ -145,7 +145,7 @@ namespace sap {
                     iframe.height = control.getFrameHeight();
                     iframe.style.border = "0";
                     // HTML 打印仍需访问内嵌文档的 DOM。浏览器的 PDF 查看器需要单独处理。
-                    if (!ownedFrameSources.get(control)?.pdf) {
+                    if (!control._ownedFrameSource?.pdf) {
                         iframe.setAttribute("sandbox", "allow-same-origin allow-modals");
                     }
                     iframe.src = source;
@@ -182,11 +182,12 @@ namespace sap {
                  * @param value 值
                  */
                 setFrameSrc(this: FrameHTML, value: string | Blob): FrameHTML {
+                    const frame = this as FrameWithSource;
                     let url = "";
                     if (value instanceof Blob) {
                         url = URL.createObjectURL(value);
                         releaseFrameSource(this);
-                        ownedFrameSources.set(this, { url, pdf: value.type.toLowerCase() === "application/pdf" });
+                        frame._ownedFrameSource = { url, pdf: value.type.toLowerCase() === "application/pdf" };
                     } else {
                         if (typeof value === "string" && value.trim()) {
                             try {
@@ -198,7 +199,7 @@ namespace sap {
                                 // 无效地址清空预览。
                             }
                         }
-                        if (url === ownedFrameSources.get(this)?.url) {
+                        if (url === frame._ownedFrameSource?.url) {
                             return this;
                         }
                         releaseFrameSource(this);

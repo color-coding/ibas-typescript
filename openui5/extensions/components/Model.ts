@@ -9,7 +9,7 @@ namespace sap {
     export namespace extension {
         export namespace model {
             export const DATA_ROWS: string = "rows";
-            const modelListeners = new WeakMap<JSONModel, Map<ibas.Bindable, ibas.IPropertyChangedListener>>();
+            type ObservedModel = JSONModel & { _modelListeners?: Map<ibas.Bindable, ibas.IPropertyChangedListener> };
 
             function weakRefresh(reference: { deref(): JSONModel | undefined }): () => void {
                 return () => (<any>reference.deref())?.fireAutoRefresh();
@@ -39,9 +39,9 @@ namespace sap {
                 return bindables;
             }
 
-            function syncModelListeners(model: JSONModel, register: (data: ibas.Bindable) => void): void {
+            function syncModelListeners(model: ObservedModel, register: (data: ibas.Bindable) => void): void {
                 const bindables = bindableData(model.getData());
-                const listeners = modelListeners.get(model);
+                const listeners = model._modelListeners;
                 if (listeners) {
                     for (const [data, listener] of listeners) {
                         if (!bindables.has(data)) {
@@ -157,12 +157,13 @@ namespace sap {
                 },
                 /** 退出 */
                 destroy(this: JSONModel): void {
-                    const listeners = modelListeners.get(this);
+                    const model = this as ObservedModel;
+                    const listeners = model._modelListeners;
                     if (listeners) {
                         for (const [data, listener] of listeners) {
                             data.removeListener(listener);
                         }
-                        modelListeners.delete(this);
+                        delete model._modelListeners;
                     }
                     sap.ui.model.json.JSONModel.prototype.destroy.apply(this, arguments);
                 },
@@ -170,11 +171,11 @@ namespace sap {
                     if (!data) {
                         return;
                     }
-                    let listeners = modelListeners.get(this);
-                    if (!listeners) {
-                        listeners = new Map();
-                        modelListeners.set(this, listeners);
+                    const model = this as ObservedModel;
+                    if (!model._modelListeners) {
+                        model._modelListeners = new Map();
                     }
+                    const listeners = model._modelListeners;
                     if (!listeners.has(data)) {
                         const WeakModelReference = (globalThis as any).WeakRef;
                         const listener: ibas.IPropertyChangedListener = {

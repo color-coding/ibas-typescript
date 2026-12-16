@@ -36,8 +36,7 @@ namespace ibas {
     /**
      * 功能
      */
-    export interface IFunction extends IElement {
-    }
+    export interface IFunction extends IElement {}
     /**
      * 功能-应用
      */
@@ -60,8 +59,7 @@ namespace ibas {
     /**
      * 工具条-应用
      */
-    export interface IBarApplication<T extends IBarView> extends IApplication<T> {
-    }
+    export interface IBarApplication<T extends IBarView> extends IApplication<T> {}
     /**
      * 应用-视图
      */
@@ -70,6 +68,8 @@ namespace ibas {
         id: string;
         /** 标题 */
         title: string;
+        /** 标题变更事件 */
+        titleChangedEvent?: (this: IView, value: string) => void;
         /** 关闭视图 */
         closeEvent: Function;
         /** 绘制视图 */
@@ -227,7 +227,9 @@ namespace ibas {
         isSkip: (element: IElement) => boolean;
         /** 注册功能 */
         protected register(item: IElement): void {
-            if (objects.isNull(item)) { return; }
+            if (objects.isNull(item)) {
+                return;
+            }
             if (objects.isNull(this[PROPERTY_ELEMENTS])) {
                 this[PROPERTY_ELEMENTS] = new ArrayList<IElement>();
             }
@@ -325,6 +327,7 @@ namespace ibas {
         }
     }
     const PROPERTY_APPLICATION: symbol = Symbol("application");
+    const PROPERTY_TITLE: symbol = Symbol("title");
     /** 视图 */
     export abstract class AbstractView implements IView {
         /** 应用 */
@@ -334,7 +337,16 @@ namespace ibas {
         /** 唯一标识 */
         id: string;
         /** 标题 */
-        title: string;
+        get title(): string {
+            return this[PROPERTY_TITLE];
+        }
+        set title(value: string) {
+            this[PROPERTY_TITLE] = value;
+            // 切换单据时标题可能相同，仍需刷新页签上的单据编号。
+            this.titleChangedEvent?.(value);
+        }
+        /** 标题变更事件 */
+        titleChangedEvent?: (this: IView, value: string) => void;
         /** 关闭视图 */
         closeEvent: Function;
         /** 绘制视图 */
@@ -482,7 +494,7 @@ namespace ibas {
             if (navigation instanceof ViewExtendedNavigation) {
                 // 注册扩展导航
                 for (let item of extendedNavigations) {
-                    if (typeof (item) === typeof (navigation)) {
+                    if (typeof item === typeof navigation) {
                         return;
                     }
                 }
@@ -506,7 +518,7 @@ namespace ibas {
             }
             let require: Require = requires.create({
                 context: requires.naming(this.module),
-                runtime: this.runtime,
+                runtime: this.runtime
             });
             require(modules, () => {
                 if (typeof ready === "function") {
